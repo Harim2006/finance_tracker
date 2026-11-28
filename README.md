@@ -948,12 +948,13 @@ the Budget-to-Bills HTTP dependency, and the Azure names. The resource group
 `rg-hssmallela-ieu2024`, Static Website storage `hssmallelaieu2024ui`, and
 Container Apps environment `hssmallela-ieu2024-env` are provisioned. The
 Static Website endpoint is active and HTML upload is pending.
+The two Container App names in the manifest now match provisioned
+placeholder apps. See [Step 27.1](#step-271-container-app-placeholders-november-28-2026)
+for their runtime configuration.
 
 | Planned Azure resource | Name |
 |---|---|
 | SQL logical server | `hssmallela-ieu2024-sql` |
-| Budget Container App | `hssmallela-ieu2024-budget` |
-| Bills Container App | `hssmallela-ieu2024-bills` |
 | Budget database | `hssmallela-ieu2024-budget-db` |
 | Bills database | `hssmallela-ieu2024-bills-db` |
 
@@ -1012,5 +1013,121 @@ They use the built-in GitHub token to push
 `ghcr.io/harim2006/finance-budget:<commit-sha>` and
 `ghcr.io/harim2006/finance-bills:<commit-sha>` with `provenance: false`.
 Feature pushes and pull requests exercise the local image builds.
-Azure deployment and live OIDC verification remain future work.
+Automated backend rollout and live OIDC verification remain future work.
 [GitHub reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
+
+## Step 27.1 Container App placeholders (November 28, 2026)
+
+Azure provisioned both apps in `rg-hssmallela-ieu2024`, in the existing
+`hssmallela-ieu2024-env` environment in Austria East.
+
+| Container App | Azure provisioning | Verified public HTTPS endpoint |
+|---|---|---|
+| `hssmallela-ieu2024-budget` | `Succeeded` | [Budget placeholder](https://hssmallela-ieu2024-budget.nicesea-27dca337.austriaeast.azurecontainerapps.io/) |
+| `hssmallela-ieu2024-bills` | `Succeeded` | [Bills placeholder](https://hssmallela-ieu2024-bills.nicesea-27dca337.austriaeast.azurecontainerapps.io/) |
+
+Both apps use `mcr.microsoft.com/k8se/quickstart:latest` with `0.25` vCPU
+and `0.5 GiB` per replica on the built-in Consumption profile. Each has
+one active revision and scales from zero to one replica. External HTTPS
+targets port `80` on the placeholder. Azure reports `allowInsecure: false`
+and both HTTP endpoints redirected to HTTPS with status `301`. Both HTTPS
+requests returned `200` and the Microsoft quickstart landing page. These
+checks cover the placeholder and its ingress. Finance Tracker API and
+database health checks are pending the backend rollout.
+[Microsoft quickstart](https://learn.microsoft.com/en-us/azure/container-apps/get-started)
+
+The apps have `UI_ORIGIN=https://hssmallelaieu2024ui.z1.web.core.windows.net`,
+with no trailing slash, for future application-level CORS. Budget also has
+`BILLS_URL` set to the Bills HTTPS origin from the table. Budget's current
+code uses a two-second connection timeout and a five-second read timeout.
+Those are code settings. Ingress-level CORS, custom health probes and
+database secrets are unset on both placeholders.
+
+The commands below show the initial creation from PowerShell with the
+verified Azure for Students subscription selected. The preflight found
+zero apps and one Consumption profile. The environment quota endpoint
+returned an empty usage list, so it supplied no numerical Consumption
+limit. Azure accepted both app creations.
+[Container Apps quotas](https://learn.microsoft.com/en-us/azure/container-apps/quotas)
+
+```powershell
+$account = az account show -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $account.name -ne 'Azure for Students' -or
+    $account.state -ne 'Enabled' -or ($account.user.name -split '@', 2)[0] -ne 'hssmallela.ieu2024') {
+    throw 'Select the enabled Azure for Students subscription for this assignment.'
+}
+$sub = $account.id
+$group = 'rg-hssmallela-ieu2024'
+$environmentName = 'hssmallela-ieu2024-env'
+$bills = 'hssmallela-ieu2024-bills'
+$budget = 'hssmallela-ieu2024-budget'
+
+$environment = az containerapp env show --name $environmentName --resource-group $group --subscription $sub -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $environment.properties.provisioningState -ne 'Succeeded' -or
+    ($environment.location -replace ' ') -ne 'austriaeast' -or
+    @($environment.properties.workloadProfiles).Count -ne 1 -or
+    $environment.properties.workloadProfiles[0].name -ne 'Consumption') {
+    throw 'The existing Austria East Consumption environment must be ready.'
+}
+$limit = az rest --method get --url "https://management.azure.com/subscriptions/${sub}?api-version=2022-12-01" `
+    --query subscriptionPolicies.spendingLimit -o tsv
+if ($LASTEXITCODE -ne 0 -or $limit -ne 'On') { throw 'The spending limit must be On.' }
+az containerapp env list-usages --name $environmentName --resource-group $group --subscription $sub -o json
+if ($LASTEXITCODE -ne 0) { throw 'Could not check environment usage.' }
+$existing = @(az containerapp list --subscription $sub --query '[].name' -o tsv)
+if ($LASTEXITCODE -ne 0 -or $existing.Count) { throw 'Use the verification commands for existing apps.' }
+$site = az storage account show --name hssmallelaieu2024ui --resource-group $group --subscription $sub --query primaryEndpoints.web -o tsv
+if ($LASTEXITCODE -ne 0 -or $site -ne 'https://hssmallelaieu2024ui.z1.web.core.windows.net/') {
+    throw 'Could not verify the Static Website endpoint.'
+}
+$origin = ([uri]$site).GetLeftPart([System.UriPartial]::Authority)
+$settings = @('--resource-group', $group, '--subscription', $sub, '--environment', $environment.id,
+    '--workload-profile-name', 'Consumption', '--image', 'mcr.microsoft.com/k8se/quickstart:latest',
+    '--cpu', '0.25', '--memory', '0.5Gi', '--min-replicas', '0', '--max-replicas', '1',
+    '--ingress', 'external', '--transport', 'auto', '--allow-insecure', 'false', '--target-port', '80')
+
+az containerapp create --name $bills @settings --env-vars "UI_ORIGIN=$origin" --only-show-errors -o none
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the Bills placeholder.' }
+$billsFqdn = az containerapp show --name $bills --resource-group $group --subscription $sub --query properties.configuration.ingress.fqdn -o tsv
+if ($LASTEXITCODE -ne 0 -or $billsFqdn -notlike "$bills.*.azurecontainerapps.io") {
+    throw 'Could not verify the Bills FQDN.'
+}
+az containerapp create --name $budget @settings --env-vars "UI_ORIGIN=$origin" "BILLS_URL=https://$billsFqdn" --only-show-errors -o none
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the Budget placeholder.' }
+```
+
+Run these verification commands with `$sub`, `$group`, `$budget` and
+`$bills` set as above.
+
+```powershell
+foreach ($name in @($budget, $bills)) {
+    az containerapp show --name $name --resource-group $group --subscription $sub `
+        --query '{state:properties.provisioningState,profile:properties.workloadProfileName,ingress:properties.configuration.ingress,scale:properties.template.scale,resources:properties.template.containers[0].resources,image:properties.template.containers[0].image}' -o json
+    if ($LASTEXITCODE -ne 0) { throw "Could not read $name." }
+    $fqdn = az containerapp show --name $name --resource-group $group --subscription $sub --query properties.configuration.ingress.fqdn -o tsv
+    if ($LASTEXITCODE -ne 0 -or -not $fqdn) { throw "Could not verify $name." }
+    (Invoke-WebRequest -UseBasicParsing -Uri "https://$fqdn/" -TimeoutSec 45).StatusCode
+    curl.exe --silent --show-error --head "http://$fqdn/"
+}
+az containerapp list --subscription $sub --query '[].name' -o table
+az resource list --subscription $sub --query '[].{name:name,type:type,region:location}' -o table
+python scripts/validate_manifest.py
+```
+
+Azure listed exactly two Container Apps and the existing environment,
+workspace, storage account and managed identity. The Azure for Students
+spending limit was `On`. Expected additional idle compute cost is USD 0
+with zero replicas. Active replica time and external requests draw from
+the subscription's monthly grants of 180,000 vCPU-seconds, 360,000
+GiB-seconds and two million requests. This sizing gives up to about 200
+combined replica-hours within the compute grants when the subscription
+has no other Container Apps compute usage. Log ingestion uses the existing
+workspace and its 0.1 GB/day cap.
+[Azure Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing)
+
+The future main-branch deployment will replace the placeholder images
+with the SHA-tagged backend images, set Budget's ingress target to `5001`
+and Bills' to `5002`, and verify the backend `GET /health` routes with
+their database connections. The SQL logical server, two databases,
+service credentials and frontend upload remain pending. The subscription
+has one free Azure SQL database slot for the two required databases.

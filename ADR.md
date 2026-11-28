@@ -257,6 +257,24 @@ Live token exchange awaits the first deployment workflow run.
 
 [Provisioning commands and verification](README.md#step-25-managed-identity-and-github-oidc-november-28-2026) · [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)
 
+### Step 27.1 Container App placeholders
+
+On November 28, 2026, Azure provisioned the Budget and Bills app resources
+in the existing Austria East Consumption environment. Each uses one
+Microsoft quickstart container at 0.25 vCPU and 0.5 GiB, with zero to one
+replica and external HTTPS ingress targeting port 80. Provisioning keeps
+the assignment's scale-to-zero configuration and leaves the app endpoints
+available for the pipeline to update.
+
+Both public endpoints served the quickstart page over HTTPS. The verified
+app names match `system.yaml`, and app-level settings record the Static
+Website origin and the Bills URL used by Budget. During backend rollout,
+the pipeline will change the ingress targets to 5001 and 5002, configure
+database credentials, and verify the real health endpoints. The single
+free database slot still blocks the two-database setup.
+
+[Provisioning commands and verification](README.md#step-271-container-app-placeholders-november-28-2026)
+
 ## 9. Independent OpenAPI contracts for Budget and Bills
 
 Decided on November 27, 2026.
