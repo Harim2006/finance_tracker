@@ -304,6 +304,30 @@ handling at the Flask boundary. Both OpenAPI documents validated and all
 149 tests passed. Live HTTP probes and a Chrome smoke test exercised the
 rebuilt Compose stack.
 
+### Step 26 pipeline and cross-service testing
+
+On November 28, 2026, CI gained gates for Ruff, unit and contract tests,
+separate 70% Budget and Bills core-logic coverage, OpenAPI and manifest
+validation, JavaScript syntax, and all four Compose image builds.
+Statement coverage includes Budget's financial analyzer alongside its
+envelope domain. The same analyzer scenarios exercise the legacy and
+service copies.
+
+The integration check uses the production Flask routes, the UI's local
+Nginx proxy, and SQL Server with disposable credentials and in-memory
+storage. It checks that a Bills write changes Budget's dashboard total,
+then stops Bills and tests Budget's JSON 503, health, and ability to write
+an envelope. Contract tests complement this with deterministic invalid
+input and dependency error scenarios.
+
+The pipeline exercises the local SQL dialect, migrations and HTTP
+behavior. Azure SQL cold starts, Container Apps ingress, browser
+rendering, and OIDC token exchange require separate verification. A main
+push can publish SHA-tagged backend images through the reusable workflow
+only after both CI jobs pass on that commit.
+
+[CI commands and coverage](README.md#step-26-ci-and-system-manifest)
+
 ## 10. Dedicated Compute Capacity
 
 Decided on November 27, 2026.

@@ -940,3 +940,77 @@ reported zero workflows at this checkpoint. Steps 23.2 and 24 remain
 deferred while the two databases and their per-service password secrets
 await resolution of the one-slot Azure SQL free quota.
 [Managed identity pricing](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview)
+
+## Step 26 CI and system manifest
+
+[system.yaml](system.yaml) records the UI, both services, their configuration,
+the Budget-to-Bills HTTP dependency, and the Azure names. The resource group
+`rg-hssmallela-ieu2024`, Static Website storage `hssmallelaieu2024ui`, and
+Container Apps environment `hssmallela-ieu2024-env` are provisioned. The
+Static Website endpoint is active and HTML upload is pending.
+
+| Planned Azure resource | Name |
+|---|---|
+| SQL logical server | `hssmallela-ieu2024-sql` |
+| Budget Container App | `hssmallela-ieu2024-budget` |
+| Bills Container App | `hssmallela-ieu2024-bills` |
+| Budget database | `hssmallela-ieu2024-budget-db` |
+| Bills database | `hssmallela-ieu2024-bills-db` |
+
+The manifest uses an empty string for `BILLS_URL` because the schema
+requires a scalar default and Budget requires this setting at runtime.
+Compose supplies `http://bills:5002`. The manifest records the five-second
+HTTP read timeout and the separate two-second connect timeout.
+
+The [CI workflow](.github/workflows/ci.yml) runs on non-`main` pushes and
+pull requests. It installs pinned Python test dependencies, runs Ruff and
+all Python tests, validates the two OpenAPI documents and the manifest, and
+checks all JavaScript files. It enforces a 70% statement coverage threshold
+independently for each backend. The Budget gate measures the envelope
+domain and the service's financial analyzer. The Bills gate measures
+recurrence, payment and projection logic.
+
+| Service | Local statement coverage |
+|---|---:|
+| Budget | 99.00% |
+| Bills | 91.78% |
+
+Run these commands from the repository root with Python 3.11, Node.js,
+Docker Compose 2.24.4 or later, and actionlint available.
+
+```text
+python -m pip install -r requirements-test.txt
+python -m pip check
+python -m ruff check services/budget services/bills scripts
+python -m coverage run -m unittest discover
+python -m coverage report --include="services/budget/budget_domain.py,services/budget/llm_analyzer.py" --precision=2 --fail-under=70
+python -m coverage report --include="services/bills/bill_domain.py" --precision=2 --fail-under=70
+python -m openapi_spec_validator services/budget/openapi.yaml services/bills/openapi.yaml
+python scripts/validate_manifest.py
+node --check ui/app.js
+node --check ui/config.js
+node --check ui/config.compose.js
+python scripts/check_compose.py
+actionlint .github/workflows/ci.yml
+git diff --check
+```
+
+The Compose check generates disposable local SQL credentials and tests
+with a new project, an empty environment file, and SQL Server storage in
+memory. It validates Compose and builds Budget, Bills, database
+initialization and UI images. After both services are healthy, it creates
+a bill through the UI proxy and verifies that Budget's dashboard reflects
+it via the live Bills HTTP endpoint. It stops Bills and checks that Budget
+returns its documented dependency error, stays healthy and can still
+write an envelope. The test stack uses an ephemeral loopback port and
+cleans up its own containers, network, and local image tags.
+
+The future deployment workflow can call CI with `publish: true` on a
+`main` push. The publishing matrix requires both CI jobs to pass for that
+same commit. Only those publishing jobs receive `packages: write`.
+They use the built-in GitHub token to push
+`ghcr.io/harim2006/finance-budget:<commit-sha>` and
+`ghcr.io/harim2006/finance-bills:<commit-sha>` with `provenance: false`.
+Feature pushes and pull requests exercise the local image builds.
+Azure deployment and live OIDC verification remain future work.
+[GitHub reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)

@@ -14,7 +14,8 @@ RUN pip install --no-cache-dir --only-binary=pymssql -r requirements.txt
 
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
-COPY . .
+COPY app.py bill_domain.py database.py openapi.yaml validation.py ./
+COPY migrations/ ./migrations/
 
 USER appuser
 

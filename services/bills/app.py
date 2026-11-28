@@ -5,6 +5,7 @@ from datetime import date, datetime
 from flask import Flask, request, jsonify, g
 from flask.json.provider import DefaultJSONProvider
 import pymssql
+from bill_domain import BillManager
 from database import get_db, close_db
 from validation import ConflictError, InputError, NotFoundError, validate_integer, validate_optional_date
 
@@ -87,7 +88,6 @@ def health():
         app.logger.exception('Health check failed')
         return jsonify(status='unavailable', db='unavailable', version=os.getenv('GIT_SHA', 'dev')), 503
 
-from bill_domain import BillManager
 manager = BillManager()
 
 @app.get('/bills')

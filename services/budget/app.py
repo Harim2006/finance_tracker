@@ -5,7 +5,10 @@ from datetime import date, datetime
 from flask import Flask, request, jsonify, g
 from flask.json.provider import DefaultJSONProvider
 import pymssql
+import requests
+from budget_domain import BudgetEnvelopeManager
 from database import get_db, close_db
+from llm_analyzer import FinanceLLMAnalyzer
 from validation import (
     ConflictError, InputError, NotFoundError, parse_amount, validate_integer,
     validate_optional_date, validate_text,
@@ -89,10 +92,6 @@ def health():
     except Exception:
         app.logger.exception('Health check failed')
         return jsonify(status='unavailable', db='unavailable', version=os.getenv('GIT_SHA', 'dev')), 503
-
-from budget_domain import BudgetEnvelopeManager
-from llm_analyzer import FinanceLLMAnalyzer
-import requests
 
 manager = BudgetEnvelopeManager()
 analyzer = FinanceLLMAnalyzer()
