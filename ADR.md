@@ -239,6 +239,24 @@ free SQL database slot and the assignment requires two.
 
 [Provisioning commands and verification](README.md#step-233-container-apps-environment-and-log-analytics-november-27-2026) · [Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing)
 
+### Step 25 deployment identity and main-branch federation
+
+On November 28, 2026, Azure provisioned a user-assigned managed identity
+in Austria East for GitHub Actions. It has Contributor at the assignment
+resource group and Storage Blob Data Contributor at the Static Website
+storage account. The storage role enables future Entra-authenticated
+uploads through the blob data plane.
+
+Both federated subjects match `refs/heads/main` in the assignment repository
+exactly. The deployment guide requires the named and immutable formats.
+GitHub confirmed its immutable default, which binds the subject to numeric
+owner and repository IDs. Entra reported a `ManagedIdentity` principal with
+zero password credentials. GitHub stores the three Azure identifiers as
+repository Actions secrets and the deployment names as repository variables.
+Live token exchange awaits the first deployment workflow run.
+
+[Provisioning commands and verification](README.md#step-25-managed-identity-and-github-oidc-november-28-2026) · [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)
+
 ## 9. Independent OpenAPI contracts for Budget and Bills
 
 Decided on November 27, 2026.

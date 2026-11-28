@@ -755,3 +755,188 @@ above the cap before it pauses billable collection until the daily reset.
 Step 23.2 remains blocked. Azure SQL reported a subscription-wide
 `FreeLimitQuota` of one with no slots used. The two database resources
 remain pending.
+
+### Step 25 managed identity and GitHub OIDC (November 28, 2026)
+
+Azure created the user-assigned identity `hssmallela-ieu2024-github` in
+Austria East in `rg-hssmallela-ieu2024`. Azure CLI read it back and Entra
+reported principal type `ManagedIdentity` with zero password credentials.
+GitHub confirmed that `Harim2006` has administrator access to
+`Harim2006/finance_tracker`, which has `main` as its default branch.
+
+| Azure role | Verified scope |
+|---|---|
+| Contributor | Resource group `rg-hssmallela-ieu2024` |
+| Storage Blob Data Contributor | Storage account `hssmallelaieu2024ui` |
+
+The group role authorizes Azure Resource Manager deployments. The storage
+role grants the blob data operations needed for future uploads to the
+`$web` container using `--auth-mode login`.
+[Azure CLI blob authorization](https://learn.microsoft.com/en-us/azure/storage/blobs/authorize-data-operations-cli)
+
+Both federated credentials use issuer `https://token.actions.githubusercontent.com`
+and one audience, `api://AzureADTokenExchange`.
+
+| Credential | Exact subject |
+|---|---|
+| `github-main` | `repo:Harim2006/finance_tracker:ref:refs/heads/main` |
+| `github-main-immutable` | `repo:Harim2006@233911595/finance_tracker@1404801904:ref:refs/heads/main` |
+
+The assignment guide calls for both subject formats. GitHub reports the
+immutable default for this repository. The two exact matches restrict
+token exchange to `refs/heads/main`.
+[GitHub OIDC subject claims](https://docs.github.com/en/actions/reference/security/oidc)
+
+In local PowerShell, use the verified Azure for Students session. If GitHub
+CLI needs a session, complete its browser sign-in with a repository admin
+account.
+
+```powershell
+$gh = Join-Path $env:LOCALAPPDATA 'Programs\GitHub CLI\gh.exe'
+# Run this if GitHub CLI needs a session.
+# & $gh auth login --hostname github.com --web --git-protocol https
+& $gh auth status
+$repo = 'Harim2006/finance_tracker'
+$github = & $gh api "repos/$repo" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $github.full_name -cne $repo -or -not $github.permissions.admin -or
+    $github.owner.id -ne 233911595 -or $github.id -ne 1404801904 -or $github.default_branch -cne 'main') {
+    throw 'Use the expected repository and an administrator account.'
+}
+& $gh api "repos/$repo/actions/oidc/customization/sub"
+
+$account = az account show -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $account.name -ne 'Azure for Students' -or
+    $account.state -ne 'Enabled' -or ($account.user.name -split '@', 2)[0] -ne 'hssmallela.ieu2024') {
+    throw 'Select the enabled Azure for Students subscription for this assignment.'
+}
+$sub = $account.id
+$group = 'rg-hssmallela-ieu2024'
+$storage = 'hssmallelaieu2024ui'
+$name = 'hssmallela-ieu2024-github'
+```
+
+The setup checks the existing identity, role assignments and federated
+credentials and creates missing entries.
+
+```powershell
+$identities = az identity list --subscription $sub -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Could not list managed identities.' }
+$existingIdentity = @($identities | Where-Object { $_.name -eq $name })
+if ($existingIdentity.Count -eq 0) {
+    az identity create --name $name --resource-group $group --location austriaeast --subscription $sub -o none
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the managed identity.' }
+} elseif ($existingIdentity.Count -ne 1 -or $existingIdentity[0].location -cne 'austriaeast' -or
+    $existingIdentity[0].resourceGroup -ne $group) {
+    throw 'The existing managed identity must match the approved group and region.'
+}
+$identity = az identity show --name $name --resource-group $group --subscription $sub -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $identity.tenantId -ne $account.tenantId -or -not $identity.principalId) {
+    throw 'Could not verify the managed identity.'
+}
+$groupScope = az group show --name $group --subscription $sub --query id -o tsv
+if ($LASTEXITCODE -ne 0 -or -not $groupScope) { throw 'Could not resolve the resource group scope.' }
+$storageScope = az storage account show --name $storage --resource-group $group --subscription $sub --query id -o tsv
+if ($LASTEXITCODE -ne 0 -or -not $storageScope) { throw 'Could not resolve the storage account scope.' }
+$scopes = [ordered]@{ Contributor = $groupScope; 'Storage Blob Data Contributor' = $storageScope }
+$roles = az role assignment list --assignee-object-id $identity.principalId --all --fill-principal-name false `
+    --subscription $sub -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Could not list role assignments.' }
+foreach ($role in $roles) {
+    if ($role.scope -ne $scopes[$role.roleDefinitionName] -or $role.condition) {
+        throw 'Unexpected role assignment on the managed identity.'
+    }
+}
+foreach ($roleName in $scopes.Keys) {
+    if (-not ($roles | Where-Object { $_.roleDefinitionName -ceq $roleName })) {
+        az role assignment create --assignee-object-id $identity.principalId --assignee-principal-type ServicePrincipal `
+            --role $roleName --scope $scopes[$roleName] --subscription $sub -o none
+        if ($LASTEXITCODE -ne 0) { throw "Could not assign $roleName." }
+    }
+}
+
+$issuer = 'https://token.actions.githubusercontent.com'
+$audience = 'api://AzureADTokenExchange'
+$subjects = [ordered]@{
+    'github-main' = "repo:$($github.full_name):ref:refs/heads/main"
+    'github-main-immutable' = "repo:$($github.owner.login)@$($github.owner.id)/$($github.name)@$($github.id):ref:refs/heads/main"
+}
+$credentials = az identity federated-credential list --identity-name $name --resource-group $group `
+    --subscription $sub -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Could not list federated credentials.' }
+foreach ($credential in $credentials) {
+    if ($credential.name -cnotin $subjects.Keys -or $credential.subject -cne $subjects[$credential.name] -or
+        $credential.issuer -cne $issuer -or ($credential.audiences -join ',') -cne $audience) {
+        throw 'Unexpected federated credential on the managed identity.'
+    }
+}
+foreach ($credentialName in $subjects.Keys) {
+    if (-not ($credentials | Where-Object { $_.name -ceq $credentialName })) {
+        az identity federated-credential create --name $credentialName --identity-name $name --resource-group $group `
+            --subscription $sub --issuer $issuer --audiences $audience --subject $subjects[$credentialName] -o none
+        if ($LASTEXITCODE -ne 0) { throw "Could not create $credentialName." }
+    }
+}
+```
+
+Pass the Azure identifiers to GitHub CLI through standard input and list
+the resulting Actions secrets by name.
+
+```powershell
+$secrets = [ordered]@{
+    AZURE_CLIENT_ID = $identity.clientId
+    AZURE_TENANT_ID = $account.tenantId
+    AZURE_SUBSCRIPTION_ID = $sub
+}
+foreach ($key in $secrets.Keys) {
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $gh
+    $start.Arguments = "secret set $key --repo $repo --app actions"
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $process.StandardInput.Write([string]$secrets[$key])
+        $process.StandardInput.Close()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "Could not set $key." }
+    } finally {
+        $process.Dispose()
+    }
+}
+& $gh variable set PREFIX --repo $repo --body 'hssmallela-ieu2024'
+& $gh variable set RESOURCE_GROUP --repo $repo --body $group
+& $gh variable set UI_STORAGE --repo $repo --body $storage
+& $gh secret list --repo $repo --app actions --json name
+& $gh variable list --repo $repo --json 'name,value'
+& $gh api "repos/$repo/actions/workflows" --jq .total_count
+```
+
+The GitHub readback showed the three Actions secret names above and exactly
+three repository variables with the values supplied in the commands. Azure
+readback showed exactly the two role assignments and the two federated
+credentials above. The inventory contained the identity, storage account,
+Container Apps environment and Log Analytics workspace. The Azure for
+Students spending limit was `On`, and the empty Static Website returned
+HTTP 404.
+
+```powershell
+az role assignment list --assignee-object-id $identity.principalId --all --fill-principal-name false `
+    --subscription $sub --query '[].{role:roleDefinitionName,scope:scope}' -o table
+az role assignment list --assignee-object-id $identity.principalId --scope "/subscriptions/$sub" `
+    --include-inherited --fill-principal-name false --subscription $sub --query '[].{role:roleDefinitionName,scope:scope}' -o table
+az identity federated-credential list --identity-name $name --resource-group $group --subscription $sub `
+    --query '[].{name:name,issuer:issuer,subject:subject,audiences:audiences}' -o json
+az ad sp show --id $identity.principalId --query servicePrincipalType -o tsv
+$passwordCredentials = az ad sp show --id $identity.principalId --query passwordCredentials -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $passwordCredentials) { throw 'Expected zero password credentials.' }
+az rest --method get --url "https://management.azure.com/subscriptions/${sub}?api-version=2022-12-01" `
+    --query '{state:state,spendingLimit:subscriptionPolicies.spendingLimit}' -o json
+az resource list --subscription $sub --query '[].{name:name,type:type,region:location}' -o table
+```
+
+The managed identity adds USD 0 in infrastructure charges. Live GitHub
+Actions authentication still requires a deployment workflow run. GitHub
+reported zero workflows at this checkpoint. Steps 23.2 and 24 remain
+deferred while the two databases and their per-service password secrets
+await resolution of the one-slot Azure SQL free quota.
+[Managed identity pricing](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview)
