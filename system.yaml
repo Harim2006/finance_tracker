@@ -23,7 +23,7 @@ services:
       PORT: { default: 5001, description: HTTP listening port }
       UI_ORIGIN: { default: "http://localhost:8080", description: Exact allowed browser origin for CORS }
       GIT_SHA: { default: dev, description: Version returned by the health endpoint }
-      DATABASE_URL: { secret: true, description: Budget SQL connection URL that takes precedence over the local connection settings }
+      DATABASE_URL: { secret: true, description: Budget SQL connection URL used by Compose and Azure. Takes precedence over fallback settings. }
       DB_HOST: { default: sqlserver, description: Local SQL Server hostname when DATABASE_URL is unset }
       DB_PORT: { default: 1433, description: Local SQL Server port }
       DB_NAME: { default: budget_db, description: Local Budget database }
@@ -59,7 +59,7 @@ services:
       PORT: { default: 5002, description: HTTP listening port }
       UI_ORIGIN: { default: "http://localhost:8080", description: Exact allowed browser origin for CORS }
       GIT_SHA: { default: dev, description: Version returned by the health endpoint }
-      DATABASE_URL: { secret: true, description: Bills SQL connection URL that takes precedence over the local connection settings }
+      DATABASE_URL: { secret: true, description: Bills SQL connection URL used by Compose and Azure. Takes precedence over fallback settings. }
       DB_HOST: { default: sqlserver, description: Local SQL Server hostname when DATABASE_URL is unset }
       DB_PORT: { default: 1433, description: Local SQL Server port }
       DB_NAME: { default: bills_db, description: Local Bills database }

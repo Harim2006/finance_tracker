@@ -5,8 +5,11 @@ A Flask-based personal finance management application combining
 envelope budgeting, recurring bill tracking and rule-based financial
 analysis.
 
-The application is designed as a modular monolith with two independent
-financial domains, allowing future migration to microservices.
+Assignment 1 shipped as a Flask/SQLite monolith. The deployed Assignment 2
+system has independent Budget and Bills APIs, separate Azure SQL databases,
+and a static frontend. The monolith instructions below describe Assignment 1.
+
+**Live application** · [Static website](https://hssmallelaieu2024ui.z1.web.core.windows.net/) · [Deployment results](#verified-azure-deployment) · [Requirements audit](docs/assignment-2-audit.md) · [Architecture and schema diagrams](docs/assignment-2-diagrams.md)
 
 ## Features
 
@@ -339,13 +342,29 @@ uses vanilla HTML, CSS and JavaScript and calls the Budget Service on port 5001
 and the Bills Service on port 5002 directly from the browser. It does not add
 another application backend or access SQL Server directly.
 
-For local development, start the complete delivery with Docker Compose:
+For local development, install the project dependencies in the local Python
+environment, copy `.env.example` to `.env` on a fresh checkout, and choose
+three independent strong local SQL passwords. Use single quotes around
+literal values in `.env`, especially passwords containing `$` or `#`.
+Existing development databases need their existing passwords.
 
 ```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Fill the three raw password entries in .env before generating the URL fields.
+python -m scripts.configure_compose_urls
 docker compose up -d --build
 ```
 
-Open <http://localhost:8080>. Nginx serves the static files and reverse-proxies
+The helper updates the two encoded fields in the ignored `.env` without
+printing values. Compose uses the raw passwords only for database setup
+and passes each service a separate `DATABASE_URL` with the encoded
+password. Both URLs use `sqlserver:1433`, with `budget_user`/ `budget_db`
+and `bills_user`/ `bills_db` respectively. Re-run the helper if you update
+the raw inputs. A password change on an existing volume also requires
+updating that SQL login. The initializer preserves existing logins.
+
+Open <http://localhost:8080>. The stock `nginx:alpine` image mounts the
+public assets and Nginx configuration read-only. It reverse-proxies
 same-origin `/api/budget/*` and `/api/bills/*` requests to the two backend
 containers. Docker service names are used only inside the Compose network and
 are never exposed to browser JavaScript. No third application backend is
@@ -358,8 +377,8 @@ direct API origins in [`ui/config.js`](ui/config.js):
 python -m http.server 8081 --directory ui
 ```
 
-The Compose image replaces that file with [`ui/config.compose.js`](ui/config.compose.js)
-so the container uses the Nginx proxy paths. For Azure Storage Static Website
+Compose mounts [`ui/config.compose.js`](ui/config.compose.js) as `config.js`
+for the Nginx proxy paths. For Azure Storage Static Website
 deployment, provide the public Budget and Bills API origins in the deployed
 configuration and set each API's `UI_ORIGIN` to the static site's HTTPS origin.
 The APIs restrict CORS responses to that origin when called directly.
@@ -492,8 +511,8 @@ The following decisions follow the existing domain rules.
 All **149 Python tests** passed, including **36 contract tests**. Both
 OpenAPI documents validated with 14 Budget and 10 Bills operations. All
 three JavaScript syntax checks, `docker compose config --quiet`, and
-`git diff --check` passed. Budget, Bills, and the UI rebuilt successfully
-with the existing Compose database running.
+`git diff --check` passed. That historical checkpoint used the earlier local UI image. The current
+Compose setup uses stock Nginx with read-only mounts.
 
 ```bash
 docker compose up -d --no-deps --build --wait --wait-timeout 90 budget bills ui
@@ -666,13 +685,13 @@ default layout places non-SQL resources in one region.
 | Resource group | `rg-hssmallela-ieu2024` |
 | Container Apps environment | `hssmallela-ieu2024-env` |
 | Environment region and provisioning state | Austria East (`austriaeast`), `Succeeded` |
-| Environment configuration | Workload profiles v2 with a single `Consumption` profile |
+| Environment configuration | Express mode with built-in `Consumption` (confirmed by Azure readback) |
 | Logs destination | `log-analytics` |
 | Auto-created workspace | `workspace-rghssmallelaieu2024KkRy` |
 | Workspace region and provisioning state | Austria East (`austriaeast`), `Succeeded` |
 | Workspace pricing | `PerGB2018` pay-as-you-go |
 | Workspace retention and daily cap | 30 days, 0.1 GB/day, `RespectQuota` |
-| Container Apps deployed | 0 |
+| Container Apps at environment creation | 0 |
 | Subscription spending limit | `On` |
 
 Azure CLI 2.93.0 created and linked the workspace in the assignment group
@@ -937,23 +956,27 @@ az rest --method get --url "https://management.azure.com/subscriptions/${sub}?ap
 az resource list --subscription $sub --query '[].{name:name,type:type,region:location}' -o table
 ```
 
-The managed identity adds USD 0 in infrastructure charges. Live GitHub
-Actions authentication still requires a deployment workflow run. GitHub
-reported zero workflows at this checkpoint. Steps 23.2 and 24 remain
-deferred while the two databases and their per-service password secrets
-await resolution of the one-slot Azure SQL free quota.
+The managed identity adds USD 0 in infrastructure charges. The first live
+rollout verified the main-branch token exchange and the storage data role.
+
 [Managed identity pricing](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview)
 
 ## Step 26 CI and system manifest
+
+For single-service development, prepare the same local `.env` used by
+Compose and run `docker compose up -d --build budget` or
+`docker compose up -d --build bills`. Compose starts SQL Server and
+`db-init` as dependencies. Test `http://localhost:5001/health` for
+Budget or `http://localhost:5002/health` for Bills. Start Bills as well
+when exercising Budget's dashboard summary or financial analysis.
 
 [system.yaml](system.yaml) records the UI, both services, their configuration,
 the Budget-to-Bills HTTP dependency, and the Azure names. The resource group
 `rg-hssmallela-ieu2024`, Static Website storage `hssmallelaieu2024ui`, and
 Container Apps environment `hssmallela-ieu2024-env` are provisioned. The
-Static Website endpoint is active and HTML upload is pending.
-The two Container App names in the manifest now match provisioned
-placeholder apps. See [Step 27.1](#step-271-container-app-placeholders-november-28-2026)
-for their runtime configuration.
+pipeline deployed the static website and both apps. Their names and
+public origins match the manifest and the live readback.
+
 The SQL logical server `hssmallela-ieu2024-sql` and both databases have since
 been provisioned. See the [SQL checkpoint](#steps-232-and-24-azure-sql-checkpoint-november-29-2026)
 for the database settings.
@@ -1003,22 +1026,22 @@ git diff --check
 
 The Compose check generates disposable local SQL credentials and tests
 with a new project, an empty environment file, and SQL Server storage in
-memory. It validates Compose and builds Budget, Bills, database
-initialization and UI images. After both services are healthy, it creates
+memory. It validates Compose, builds Budget, Bills and the database
+initializer, and exercises the stock Nginx frontend. It verifies API
+proxy recovery after recreating both backends with Nginx left running. After both services are healthy, it creates
 a bill through the UI proxy and verifies that Budget's dashboard reflects
 it via the live Bills HTTP endpoint. It stops Bills and checks that Budget
 returns its documented dependency error, stays healthy and can still
 write an envelope. The test stack uses an ephemeral loopback port and
 cleans up its own containers, network, and local image tags.
 
-The future deployment workflow can call CI with `publish: true` on a
+The deployment workflow calls CI with `publish: true` on a
 `main` push. The publishing matrix requires both CI jobs to pass for that
 same commit. Only those publishing jobs receive `packages: write`.
 They use the built-in GitHub token to push
 `ghcr.io/harim2006/finance-budget:<commit-sha>` and
 `ghcr.io/harim2006/finance-bills:<commit-sha>` with `provenance: false`.
 Feature pushes and pull requests exercise the local image builds.
-Automated backend rollout and live OIDC verification remain future work.
 [GitHub reusable workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
 
 ## Step 27.1 Container App placeholders (November 28, 2026)
@@ -1037,12 +1060,12 @@ one active revision and scales from zero to one replica. External HTTPS
 targets port `80` on the placeholder. Azure reports `allowInsecure: false`
 and both HTTP endpoints redirected to HTTPS with status `301`. Both HTTPS
 requests returned `200` and the Microsoft quickstart landing page. These
-checks cover the placeholder and its ingress. Finance Tracker API and
-database health checks are pending the backend rollout.
+checks describe the initial placeholders. The live APIs now serve the
+SHA-tagged images and health endpoints listed below.
 [Microsoft quickstart](https://learn.microsoft.com/en-us/azure/container-apps/get-started)
 
 The apps have `UI_ORIGIN=https://hssmallelaieu2024ui.z1.web.core.windows.net`,
-with no trailing slash, for future application-level CORS. Budget also has
+with no trailing slash, for application-level CORS. Budget also has
 `BILLS_URL` set to the Bills HTTPS origin from the table. Budget's current
 code uses a two-second connection timeout and a five-second read timeout.
 Those are code settings. Ingress-level CORS, custom health probes and
@@ -1130,11 +1153,8 @@ has no other Container Apps compute usage. Log ingestion uses the existing
 workspace and its 0.1 GB/day cap.
 [Azure Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing)
 
-The future main-branch deployment will replace the placeholder images
-with the SHA-tagged backend images, set Budget's ingress target to `5001`
-and Bills' to `5002`, and verify the backend `GET /health` routes with
-their database connections. The backend rollout and frontend upload
-remain pending.
+The verified main deployment replaced both placeholders and uploaded the
+frontend. See [live results](#verified-azure-deployment).
 
 ## Steps 23.2 and 24 Azure SQL checkpoint (November 29, 2026)
 
@@ -1246,9 +1266,8 @@ payment remained identical, with counts of `1 → 1` for each. The bill
 has ID `1`, amount `45.50`, due day `25` and date `2026-12-06`. Azure
 rejected yearly day `365` under `001` with constraint error `547` and
 accepted it under `002`. Rollback kept the durable Bills database at
-`001` and retained the unchanged fixture. The first pipeline-controlled
-backend rollout will apply `002` at startup and record its Azure startup
-log and the fixture's post-deployment values.
+`001` and retained the unchanged fixture. The first successful backend rollout applied `002` at startup. See the
+[logged rollout and preserved rows](#verified-azure-deployment).
 
 #### Secure setup commands
 
@@ -1307,8 +1326,8 @@ table and history entry.
 | `bills_db` | `001_initial.sql`, `002_frequency_due_day.sql` |
 
 Rerunning both sets left history versions and timestamps identical. The
-existing Docker volumes were preserved. The pipeline deployment run and
-Azure startup migration log remain pending.
+existing Docker volumes were preserved. The live deployment and migration
+log are recorded below.
 
 #### Estimated cost for both standard databases
 
@@ -1375,10 +1394,110 @@ API origins. The script removes stale blobs from the dedicated website
 container, then verifies its file inventory and compares all four assets
 against their anonymously served contents.
 
+### Import Assignment 1 history into local SQL Server
+
+The optional importer uses a read-only SQLite source and the local
+`db-init` container. It targets the initialized persistent SQL Server
+databases in the current Compose project. Take a SQLite snapshot before
+importing if the legacy application is still writing. Keep that snapshot
+and a SQL Server backup. Preview first, then omit `--dry-run` to import.
+
+```powershell
+docker compose up -d --build sqlserver db-init
+$source = (Resolve-Path -LiteralPath 'data/finance.db').Path
+# Wait for the one-off db-init service to exit successfully.
+docker compose wait db-init
+docker compose run --rm --no-deps --volume "${source}:/import/source.sqlite:ro" db-init python db/import_sqlite.py /import/source.sqlite --dry-run
+docker compose run --rm --no-deps --volume "${source}:/import/source.sqlite:ro" db-init python db/import_sqlite.py /import/source.sqlite
+```
+
+The preview checks SQLite integrity, foreign keys, value types and matching
+IDs without writing. Applying inserts parents first, preserves explicit
+identifiers and checks the SQL Server constraints in one transaction
+across the two local databases. Conflicting IDs abort the import. Identical
+rows are skipped on a repeat. SQLite currency converts to SQL Server
+two-decimal precision, and the legacy `YYYY-MM` rollover value maps to the
+first of that month. This operation is for local SQL Server. The public
+Azure rollout and the startup migrations are separate.
+
+Step 31 confirmed the local Assignment 1 SQLite source and verified
+preview, import and repeat against disposable local SQL. The original demo
+seed also yielded an identical repeat. Existing development volumes and
+Azure data were untouched.
+
+To reproduce the Assignment 1 demo seed, run
+`python -m scripts.create_demo_sqlite data/demo.db` in the local Python
+environment, then use `data/demo.db` as the source with the same preview
+and import commands on empty local databases. The seed uses Assignment 1's
+original envelopes, bills, initial unpaid payments and merchant rules.
+Keep the same demo file for repeat imports, which preserve both generated
+timestamps and IDs. The generator leaves existing files unchanged. The regular startup creates schema and logins
+without inserting demo financial data into existing databases.
+
+### Verified Azure deployment
+
+The [public website](https://hssmallelaieu2024ui.z1.web.core.windows.net/)
+serves the deployment from main commit
+`1042295ba3c7150ded4e44babeb5e5225810d8ac`. Both health endpoints
+returned HTTP 200 with this build SHA.
+
+| Backend | HTTPS endpoint | Ingress target |
+|---|---|---:|
+| Budget | [Budget API](https://hssmallela-ieu2024-budget.nicesea-27dca337.austriaeast.azurecontainerapps.io/) | 5001 |
+| Bills | [Bills API](https://hssmallela-ieu2024-bills.nicesea-27dca337.austriaeast.azurecontainerapps.io/) | 5002 |
+
+[PR #1](https://github.com/Harim2006/finance_tracker/pull/1) passed CI.
+Its [first CD run](https://github.com/Harim2006/finance_tracker/actions/runs/46302377080/attempts/1)
+published both anonymously readable images and signed in through OIDC.
+The Express environment rejected the custom revision suffix with HTTP 400
+`ExpressRevisionSuffixNotSupported`.
+[PR #2](https://github.com/Harim2006/finance_tracker/pull/2) let Azure
+assign the revision name and compared the active revision's image and
+public health SHA. The [successful run](https://github.com/Harim2006/finance_tracker/actions/runs/46303162433)
+verified OIDC, both public SHA tags with provenance disabled, and delivery
+of the four static website assets through the Entra-authenticated upload.
+
+Bills startup logged `Applying 002_frequency_due_day.sql` and
+`Migration successful` before Gunicorn. The SQL history recorded
+`002` on November 29, 2026 at 19:53:12.9979639 UTC. The original
+`001` entry was unchanged. The trusted constraint changed from a
+single 1–31 range to frequency-specific ranges. Bill ID 1 remained
+yearly, amount 45.50, due day 25, next due December 6, 2026. Its
+original payment remained unpaid with that due date. Before and after,
+each matching row count was one. Budget retained its original `001`.
+
+The Chrome check verified the dashboard, both APIs, writes and persistence,
+and the allowed browser origin. A synthetic bill increased the Budget
+dashboard's Bills total from 45.50 to 58.00. After both Container Apps
+reached zero replicas, Chrome loaded the dashboard in 7.75 seconds and
+both health checks returned 200. A SQL pause/resume was outside the test
+window. Step 31 queried Azure management metadata without connecting to
+SQL. Both databases were Online, so a SQL pause/resume capture remains
+pending. In isolated Compose, stopping Bills produced a JSON 503 from the
+dependent dashboard while Budget health returned 200 and envelope
+creation returned 201.
+
+Both databases use standard General Purpose Gen5 serverless with
+0.5–1 vCore, 2 GiB maximum storage, local backup redundancy, and
+60-minute auto-pause. Austria East returned `ProvisioningDisabled`
+for the free offer. The subscription reported one free slot, and the
+other identified free-offer regions restricted server provisioning.
+Student credit pays for standard serverless usage. The spending limit
+is On, and professor approval for the pricing deviation is unrecorded.
+
+Entra identity resolution and Azure role readback verified one
+`Reader` assignment each for `amartini@faculty.ie.edu` and
+`bserra@faculty.ie.edu`, scoped to `rg-hssmallela-ieu2024`.
+
+The deployment passed 186 Python tests. Core coverage was 99.00% for
+Budget and 91.78% for Bills. The Step 31 branch passed 189 Python tests
+with the same coverage. See the [requirements audit](docs/assignment-2-audit.md)
+for the evidence file names and submission gaps.
+
 ### First rollout and evidence
 
-The Azure rollout and its evidence are pending. The placeholder apps
-and the Bills `001` baseline are the starting state.
+The checklist below records the first-rollout procedure. The completed
+run and SQL comparison are in [Verified Azure deployment](#verified-azure-deployment).
 
 1. Before the approved merge, get the Bills SQL baseline using the
    read-only queries below and the protected SQL credentials. If local
