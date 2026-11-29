@@ -38,7 +38,8 @@ services:
 
   budget:
     build:
-      context: ./services/budget
+      context: .
+      dockerfile: services/budget/Dockerfile
     image: finance-budget:dev
     environment:
       PORT: "5001"
@@ -68,7 +69,8 @@ services:
 
   bills:
     build:
-      context: ./services/bills
+      context: .
+      dockerfile: services/bills/Dockerfile
     image: finance-bills:dev
     environment:
       PORT: "5002"

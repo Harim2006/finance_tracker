@@ -1,9 +1,0 @@
-**
-!Dockerfile
-!requirements.txt
-!app.py
-!bill_domain.py
-!database.py
-!openapi.yaml
-!validation.py
-!migrations/*.sql

@@ -156,6 +156,20 @@ backend container recreation does not leave stale upstream IP addresses.
   backend services for the local/Compose proxy paths. Azure Static Website
   deployment needs its public API origins configured separately.
 
+### Service startup migrations
+
+The backend images use the shared runner before starting Gunicorn when
+`DATABASE_URL` is present. Each uses its own SQL user and migration
+files. The database-scoped lock covers a rollout where revisions overlap.
+A migration and its history row commit atomically. Forward fixes go in a
+new file. For a bad applied migration, pause rollout, assess the data,
+and use a forward repair or restore to an isolated database before
+switching traffic.
+
+In a disposable local SQL Server, Bills migration 002 preserved a bill
+and its payment. Both migration histories were identical on rerun. A
+deliberate DDL failure rolled back the new table and its history entry.
+
 ## 8. Azure Serverless Hosting and Database Boundary
 Date: 2026-11-26
 Status: Decided
@@ -274,6 +288,24 @@ database credentials, and verify the real health endpoints. The single
 free database slot still blocks the two-database setup.
 
 [Provisioning commands and verification](README.md#step-271-container-app-placeholders-november-28-2026)
+
+### Steps 23.2 and 24 Azure SQL checkpoint
+
+On November 29, 2026, Azure created the logical server in Austria East
+with a TLS 1.2 minimum. The subscription reported one available free
+database slot. Azure rejected the free Budget database for the requested
+objective or region. The student approved a standard serverless Bills
+database paid from Azure credit alongside a verified free Budget
+database. Provisioning stopped at the logical server because the
+free request failed.
+
+The backend startup path now requires encrypted Azure SQL URLs and
+configures FreeTDS to check the CA chain and hostname. Application
+containment and migration results have been verified locally. Azure
+application databases, contained users and live migration evidence
+remain pending.
+
+[SQL provisioning checkpoint](README.md#steps-232-and-24-azure-sql-checkpoint-november-29-2026)
 
 ## 9. Independent OpenAPI contracts for Budget and Bills
 

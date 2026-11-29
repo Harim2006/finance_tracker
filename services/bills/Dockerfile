@@ -8,17 +8,18 @@ WORKDIR /app
 
 RUN apk add --no-cache ca-certificates libstdc++
 
-COPY requirements.txt .
+COPY services/bills/requirements.txt .
 
 RUN pip install --no-cache-dir --only-binary=pymssql -r requirements.txt
 
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
-COPY app.py bill_domain.py database.py openapi.yaml validation.py ./
-COPY migrations/ ./migrations/
+COPY services/bills/app.py services/bills/bill_domain.py services/bills/database.py services/bills/openapi.yaml services/bills/validation.py ./
+COPY services/bills/migrations/ ./migrations/
+COPY db/start_service.py db/migrate.py db/sql_connection.py db/freetds.conf ./db/
 
 USER appuser
 
 EXPOSE 5002
 
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers 2 --threads 2 --timeout 30 --access-logfile - --error-logfile - app:app"]
+CMD ["sh", "-c", "exec python db/start_service.py gunicorn --bind 0.0.0.0:${PORT} --workers 2 --threads 2 --timeout 30 --access-logfile - --error-logfile - app:app"]

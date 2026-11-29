@@ -28,7 +28,7 @@ class DatabaseConnectionContractTests(unittest.TestCase):
             self.assertEqual(config["user"], "budget_user")
             self.assertEqual(config["password"], "p@ss:word")
             self.assertEqual(config["database"], "budget-db")
-            self.assertEqual(config["encryption"], "required")
+            self.assertEqual(config["encryption"], "require")
 
     def test_certificate_bypass_is_rejected(self):
         module = load_database_module("budget")
@@ -36,6 +36,13 @@ class DatabaseConnectionContractTests(unittest.TestCase):
             module.parse_database_url(
                 "mssql://user:password@server/db?encrypt=true&trustservercertificate=true"
             )
+
+    def test_azure_urls_require_encryption(self):
+        for service in ("budget", "bills"):
+            with self.subTest(service=service), self.assertRaisesRegex(ValueError, "require TLS"):
+                load_database_module(service).parse_database_url(
+                    "mssql://user:password@server.database.windows.net/db?encrypt=false"
+                )
 
     def test_compose_environment_remains_supported(self):
         module = load_database_module("bills")

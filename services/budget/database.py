@@ -46,6 +46,8 @@ def parse_database_url(database_url: str) -> dict[str, object]:
     )
     if encrypt and trust_server_certificate:
         raise ValueError("DATABASE_URL must not bypass certificate verification")
+    if parsed.hostname.endswith(".database.windows.net") and not encrypt:
+        raise ValueError("Azure SQL DATABASE_URL must require TLS")
 
     config: dict[str, object] = {
         "server": parsed.hostname,
@@ -55,7 +57,7 @@ def parse_database_url(database_url: str) -> dict[str, object]:
         "database": unquote(parsed.path.lstrip("/")),
     }
     if encrypt:
-        config["encryption"] = "required"
+        config["encryption"] = "require"
     return config
 
 

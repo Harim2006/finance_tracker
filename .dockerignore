@@ -4,6 +4,7 @@
 !db/azure_init.py
 !db/init.py
 !db/init.sql
+!db/freetds.conf
 !db/migrate.py
 !db/sql_connection.py
 !services/budget/migrations/*.sql

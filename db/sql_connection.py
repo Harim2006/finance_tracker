@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import time
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -13,6 +14,7 @@ TRANSIENT_ERROR_CODES = {
     "08S01", "10053", "10054", "10060", "10928", "10929",
     "20002", "20003", "40197", "40501", "40613",
 }
+FREETDS_CONFIG = Path(__file__).with_name("freetds.conf")
 
 
 def _as_bool(value: str, name: str) -> bool:
@@ -41,6 +43,8 @@ def parse_database_url(database_url: str) -> dict[str, object]:
     )
     if encrypt and trust_server_certificate:
         raise ValueError("DATABASE_URL must not bypass certificate verification")
+    if parsed.hostname.endswith(".database.windows.net") and not encrypt:
+        raise ValueError("Azure SQL DATABASE_URL must require TLS")
 
     config: dict[str, object] = {
         "server": parsed.hostname,
@@ -50,7 +54,7 @@ def parse_database_url(database_url: str) -> dict[str, object]:
         "database": unquote(parsed.path.lstrip("/")),
     }
     if encrypt:
-        config["encryption"] = "required"
+        config["encryption"] = "require"
     return config
 
 
@@ -66,6 +70,9 @@ def connect_with_retry(
     config: dict[str, object], *, as_dict: bool = False, autocommit: bool = False
 ):
     """Connect with bounded retries for transient establishment failures only."""
+
+    if config.get("encryption") == "require":
+        os.environ.setdefault("FREETDSCONF", str(FREETDS_CONFIG))
 
     attempts = max(1, int(os.getenv("DB_CONNECT_ATTEMPTS", "4")))
     login_timeout = max(1, int(os.getenv("DB_LOGIN_TIMEOUT", "5")))

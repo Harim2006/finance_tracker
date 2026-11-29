@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import pathlib
 import sys
 import tempfile
@@ -97,6 +98,31 @@ class AzureSqlInitializationTests(unittest.TestCase):
         parse.assert_called_once_with("mssql://budget-url")
         connect.assert_called_once_with({"database": "budget-db"}, autocommit=False)
         self.assertEqual(connection.commits, 2)
+        self.assertIn("sp_getapplock", cursor.statements[0][0])
+
+    def test_azure_service_migrates_before_launching_http_process(self):
+        module = load_module("db/start_service.py", "start_service_under_test")
+        url = "mssql://service:secret@server.database.windows.net/budget-db?encrypt=true"
+        command = ["gunicorn", "app:app"]
+        with patch.dict(os.environ, {"DATABASE_URL": url}, clear=True):
+            with patch.object(module, "run_migrations") as migrate:
+                with patch.object(module.os, "execvp") as launch:
+                    launch.side_effect = lambda *args: migrate.assert_called_once_with(
+                        "budget-db", pathlib.Path("migrations"), url
+                    )
+                    module.start_service(command)
+                    self.assertEqual(os.environ["FREETDSCONF"], str(DB_DIR / "freetds.conf"))
+        launch.assert_called_once_with("gunicorn", command)
+
+    def test_failed_migration_prevents_http_start(self):
+        module = load_module("db/start_service.py", "start_service_failure")
+        url = "mssql://service:secret@server.database.windows.net/bills-db?encrypt=true"
+        with patch.dict(os.environ, {"DATABASE_URL": url}, clear=True):
+            with patch.object(module, "run_migrations", side_effect=RuntimeError("Migration failed")):
+                with patch.object(module.os, "execvp") as launch:
+                    with self.assertRaisesRegex(RuntimeError, "Migration failed"):
+                        module.start_service(["gunicorn", "app:app"])
+        launch.assert_not_called()
 
 
 if __name__ == "__main__":

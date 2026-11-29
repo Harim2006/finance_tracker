@@ -4,7 +4,6 @@
 import os
 from pathlib import Path
 
-import pymssql
 from dotenv import load_dotenv
 
 from sql_connection import connect_with_retry, parse_database_url
@@ -34,6 +33,9 @@ def local_migration_config(database_name):
 def run_migrations(database_name, migrations_dir, connection_url=None):
     """Apply one service's migrations using only that service's database."""
 
+    migrations = sorted(migrations_dir.glob("*.sql"))
+    if not migrations:
+        raise ValueError(f"No SQL migrations found for {database_name}")
     config = (
         parse_database_url(connection_url)
         if connection_url
@@ -43,6 +45,19 @@ def run_migrations(database_name, migrations_dir, connection_url=None):
 
     try:
         cursor = connection.cursor()
+
+        # A replacement revision can overlap the old one during a rollout.
+        # The connection owns this database-scoped lock across the commits below.
+        cursor.execute("""
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock
+                @Resource = 'finance-tracker-schema-migrations',
+                @LockMode = 'Exclusive',
+                @LockOwner = 'Session',
+                @LockTimeout = 8000;
+            IF @result < 0
+                THROW 51000, 'Could not acquire the schema migration lock.', 1;
+        """)
 
         cursor.execute("""
             IF OBJECT_ID('dbo.schema_migrations', 'U') IS NULL
@@ -57,7 +72,7 @@ def run_migrations(database_name, migrations_dir, connection_url=None):
 
         connection.commit()
 
-        for migration in sorted(migrations_dir.glob("*.sql")):
+        for migration in migrations:
             cursor.execute(
                 """
                 SELECT version
