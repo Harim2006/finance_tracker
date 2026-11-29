@@ -13,6 +13,8 @@ info:
 servers:
   - url: http://localhost:5002
     description: Default local Bills service
+  - url: https://hssmallela-ieu2024-bills.nicesea-27dca337.austriaeast.azurecontainerapps.io
+    description: Hosted Azure Bills service
 paths:
   /health:
     get:

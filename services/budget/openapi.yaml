@@ -13,6 +13,8 @@ info:
 servers:
   - url: http://localhost:5001
     description: Default local Budget service
+  - url: https://hssmallela-ieu2024-budget.nicesea-27dca337.austriaeast.azurecontainerapps.io
+    description: Hosted Azure Budget service
 paths:
   /health:
     get:

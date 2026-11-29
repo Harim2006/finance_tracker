@@ -109,7 +109,7 @@ Status: Decided
 
 **Implementation**: See `llm_analyzer.py` for pattern matching and response generation logic.
 
-## 6. Static Frontend Boundary
+## 6. Budget and Bills Service Boundary
 Date: 2026-11-26
 Status: Decided
 
@@ -119,7 +119,12 @@ the two backend services and deployable as an Azure Storage Static Website.
 **Decision**: Build the frontend as vanilla HTML, CSS and JavaScript in `ui/`.
 The browser calls the Budget and Bills REST APIs using configurable base URLs.
 The frontend does not contain server-side templates, database access, or a
-third application backend.
+third application backend. ADR-2's domain seam held. Budget owns
+envelopes, spend, category rules and rollover. Bills owns recurrence,
+payments and projections. Budget obtains bill lists and due totals via
+HTTP using `BILLS_URL`. Calls use a two-second connect and five-second
+read timeout. Bounds keep independent Budget operations available when
+Bills-dependent views return a JSON 503.
 
 **Alternatives considered**:
 - **Keep the original Flask templates**: Rejected because they depend on the
@@ -135,7 +140,7 @@ third application backend.
 - **Negative**: API origins and CORS configuration must be set correctly for
   each environment. This is handled through `ui/config.js` and `UI_ORIGIN`.
 
-## 7. Static Delivery and API Proxy
+## 7. Data Ownership and Migrations
 Date: 2026-11-26
 Status: Decided
 
@@ -156,7 +161,15 @@ backend container recreation does not leave stale upstream IP addresses.
   backend services for the local/Compose proxy paths. Azure Static Website
   deployment needs its public API origins configured separately.
 
-### Service startup migrations
+### Data split and startup migrations
+
+The SQLite tables were mapped by domain into the Budget and Bills SQL
+Server baselines, with the same in-domain foreign keys. Assignment 1
+had no foreign keys across the seam. Dashboard aggregation now calls
+Bills over HTTP and can reflect a different point in time from Budget.
+Each service protects its own writes with transactions. The deployment
+started with new SQL databases and a synthetic Bills migration fixture.
+An import of Assignment 1 SQLite rows and its sample data remains a gap.
 
 The backend images use the shared runner before starting Gunicorn when
 `DATABASE_URL` is present. Each uses its own SQL user and migration
@@ -183,8 +196,8 @@ paused and return transient connection errors while resuming.
 connects independently to each database, creates contained users idempotently,
 and grants only the required database roles. `DATABASE_URL` is the primary
 service contract, with the existing Compose variables retained as a fallback.
-The `pymssql` encryption option is used for Azure URLs and certificate bypasses
-are rejected. Only connection establishment retries known transient failures;
+Local connections use `pymssql`. Azure uses the Microsoft Python driver
+with encryption and certificate validation. Only connection establishment retries known transient failures;
 financial operations are not retried after a request has begun.
 
 **Alternatives considered**:
@@ -201,8 +214,8 @@ financial operations are not retried after a request has begun.
 - **Positive**: Local Compose behavior remains unchanged; Azure credentials and
   databases are isolated; cold-start failures become controlled 503 responses.
 - **Negative**: Azure setup must run the explicit contained-user initializer
-  and service-specific migration URLs, and live Azure SQL verification remains
-  pending until the resources exist.
+  and service-specific credentials. Azure SQL storage and awake compute
+  consume student credit under the standard serverless deviation.
 
 ### Step 23.1 resource group and static website
 
@@ -248,8 +261,8 @@ pause until the daily reset when billable logs reach the cap.
 
 Consumption allows app replicas to scale to zero and charges based on
 usage. This step establishes the environment and its logging destination.
-The database milestone remains blocked because the subscription has one
-free SQL database slot and the assignment requires two.
+The SQL checkpoint below records the free-offer restrictions and the two
+standard serverless databases that were provisioned.
 
 [Provisioning commands and verification](README.md#step-233-container-apps-environment-and-log-analytics-november-27-2026) · [Container Apps billing](https://learn.microsoft.com/en-us/azure/container-apps/billing)
 
@@ -258,7 +271,7 @@ free SQL database slot and the assignment requires two.
 On November 28, 2026, Azure provisioned a user-assigned managed identity
 in Austria East for GitHub Actions. It has Contributor at the assignment
 resource group and Storage Blob Data Contributor at the Static Website
-storage account. The storage role enables future Entra-authenticated
+storage account. The storage role enables Entra-authenticated
 uploads through the blob data plane.
 
 Both federated subjects match `refs/heads/main` in the assignment repository
@@ -267,7 +280,7 @@ GitHub confirmed its immutable default, which binds the subject to numeric
 owner and repository IDs. Entra reported a `ManagedIdentity` principal with
 zero password credentials. GitHub stores the three Azure identifiers as
 repository Actions secrets and the deployment names as repository variables.
-Live token exchange awaits the first deployment workflow run.
+The successful production run verified live token exchange and blob upload.
 
 [Provisioning commands and verification](README.md#step-25-managed-identity-and-github-oidc-november-28-2026) · [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)
 
@@ -282,10 +295,9 @@ available for the pipeline to update.
 
 Both public endpoints served the quickstart page over HTTPS. The verified
 app names match `system.yaml`, and app-level settings record the Static
-Website origin and the Bills URL used by Budget. During backend rollout,
-the pipeline will change the ingress targets to 5001 and 5002, configure
-database credentials, and verify the real health endpoints. The single
-free database slot still blocks the two-database setup.
+Website origin and the Bills URL used by Budget. The successful rollout
+changed the ingress targets to 5001 and 5002, configured the database
+secret references, and verified the real health endpoints.
 
 [Provisioning commands and verification](README.md#step-271-container-app-placeholders-november-28-2026)
 
@@ -315,8 +327,8 @@ rule was removed.
 Both baseline migrations are applied and idempotent on Azure. A
 transactional Bills `002` rehearsal preserved the synthetic bill and its
 payment, and rollback left the database at `001` with both rows intact.
-The pipeline will apply `002` at startup for the required deployment
-evidence. The hosted backend rollout is still pending.
+The live Bills revision then applied `002` before starting Gunicorn. Both
+fixture values and counts matched the pre-rollout snapshot.
 
 [SQL provisioning checkpoint](README.md#steps-232-and-24-azure-sql-checkpoint-november-29-2026)
 
@@ -330,12 +342,21 @@ for Flask CORS. The platform uses TCP readiness, liveness and startup
 probes to avoid routine SQL wake-ups. The startup runner retries transient
 Azure SQL logins before running the transactional migrations. Deployment
 health checks confirm the ready revision and build SHA before the UI
-publishes to `$web`. The live rollout, OIDC login, and Bills migration
-`002` startup log are pending.
+publishes to `$web`. The first run exposed the Express restriction on
+custom revision suffixes. PR #2 removed the suffix and verified Azure's
+generated active revision. The recovery verified OIDC, both image tags
+and the static website. Each professor has Reader scoped to
+`rg-hssmallela-ieu2024`. Container startup from zero replicas took 7.75
+seconds in Chrome. Azure SQL pause/resume was outside that test window.
+
+At 100× traffic, measure SQL saturation, request latency, and the Bills
+dependency first. Higher replica or SQL limits would need revised cost
+estimates and concurrency testing for the migration lock. Keep polling
+out of the steady-state database path.
 
 [Azure rollout and verification](README.md#step-28-automated-azure-deployment)
 
-## 9. Independent OpenAPI contracts for Budget and Bills
+## 9. Pipeline, Testing, and API Contracts
 
 Decided on November 27, 2026.
 
@@ -414,8 +435,10 @@ tags are publicly available before Azure login. The deployment job
 serializes rollouts and checks the main tip after it acquires the slot
 so an outdated run cannot overwrite a newer rollout. It requires the
 exact version and allowed CORS origin in both health responses. The
-Compose test provides partial-failure evidence while hosted browser and
-cross-service checks await the first authorized rollout.
+Compose test captured a Bills-dependent 503 and independent Budget
+health 200 and envelope creation 201. The hosted browser also verified
+both APIs and the Budget-to-Bills total. CI deliberately avoids live SQL
+and Azure failure injection. The rollout supplies the live checks.
 
 [Deployment checks and first-publish procedure](README.md#first-rollout-and-evidence)
 
