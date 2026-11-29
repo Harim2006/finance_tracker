@@ -107,9 +107,15 @@ class AzureSqlInitializationTests(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": url}, clear=True):
             with patch.object(module, "run_migrations") as migrate:
                 with patch.object(module.os, "execvp") as launch:
-                    launch.side_effect = lambda *args: migrate.assert_called_once_with(
-                        "budget-db", pathlib.Path("migrations"), url
-                    )
+                    def check_startup_retries(*args):
+                        self.assertEqual(os.environ["DB_CONNECT_ATTEMPTS"], "9")
+
+                    def check_launch(*args):
+                        migrate.assert_called_once_with("budget-db", pathlib.Path("migrations"), url)
+                        self.assertNotIn("DB_CONNECT_ATTEMPTS", os.environ)
+
+                    migrate.side_effect = check_startup_retries
+                    launch.side_effect = check_launch
                     module.start_service(command)
                     self.assertEqual(os.environ["FREETDSCONF"], str(DB_DIR / "freetds.conf"))
         launch.assert_called_once_with("gunicorn", command)

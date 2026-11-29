@@ -320,6 +320,21 @@ evidence. The hosted backend rollout is still pending.
 
 [SQL provisioning checkpoint](README.md#steps-232-and-24-azure-sql-checkpoint-november-29-2026)
 
+### Step 28 automated Azure rollout
+
+The main-branch OIDC identity updates the two existing Container Apps
+with the SHA-tagged images from CI and uploads the website with its
+storage-account-scoped data role. The app configuration uses independent
+TLS-enforced SQL secret references and the exact static website origin
+for Flask CORS. The platform uses TCP readiness, liveness and startup
+probes to avoid routine SQL wake-ups. The startup runner retries transient
+Azure SQL logins before running the transactional migrations. Deployment
+health checks confirm the ready revision and build SHA before the UI
+publishes to `$web`. The live rollout, OIDC login, and Bills migration
+`002` startup log are pending.
+
+[Azure rollout and verification](README.md#step-28-automated-azure-deployment)
+
 ## 9. Independent OpenAPI contracts for Budget and Bills
 
 Decided on November 27, 2026.
@@ -390,6 +405,19 @@ push can publish SHA-tagged backend images through the reusable workflow
 only after both CI jobs pass on that commit.
 
 [CI commands and coverage](README.md#step-26-ci-and-system-manifest)
+
+### Step 28 CI and deployment contract
+
+The main push workflow calls CI on the same commit and requires both
+backend image publication jobs to succeed. It checks that both image
+tags are publicly available before Azure login. The deployment job
+serializes rollouts and checks the main tip after it acquires the slot
+so an outdated run cannot overwrite a newer rollout. It requires the
+exact version and allowed CORS origin in both health responses. The
+Compose test provides partial-failure evidence while hosted browser and
+cross-service checks await the first authorized rollout.
+
+[Deployment checks and first-publish procedure](README.md#first-rollout-and-evidence)
 
 ## 10. Dedicated Compute Capacity
 

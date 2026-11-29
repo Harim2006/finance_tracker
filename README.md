@@ -1284,9 +1284,9 @@ az sql server firewall-rule list @firewall --query '[].name' -o table
 Set the repository Actions passwords through standard input using the
 same [GitHub CLI procedure as Step 25](#step-25-managed-identity-and-github-oidc-november-28-2026).
 GitHub lists `BUDGET_DB_PASSWORD` and `BILLS_DB_PASSWORD`. The
-administrator credential stays in the local protected store. Future CD
-will percent-encode each password as a URL component, build the
-`DATABASE_URL` in memory, and pass it through a Container Apps secret
+administrator credential stays in the local protected store. The Step 28
+workflow percent-encodes each password as a URL component, builds the
+`DATABASE_URL` in memory, and passes it through a Container Apps secret
 reference.
 
 #### Local migration evidence
@@ -1332,3 +1332,132 @@ connections and repeated SQL-backed `/health` requests can keep an otherwise
 idle database awake. Use bounded deployment health checks and close
 connections after each request.
 [Azure retail prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) · [Serverless billing](https://learn.microsoft.com/en-us/azure/azure-sql/database/serverless-tier-billing) · [Student credit balance](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/azurestudents-subscription-disabled)
+
+## Step 28 automated Azure deployment
+
+[Azure CD](.github/workflows/cd.yml) runs on pushes to `main` in
+`Harim2006/finance_tracker`. It calls the existing CI workflow with
+publication enabled. Both the quality and Compose jobs must pass on the
+same commit before the two publish jobs push `finance-budget` and
+`finance-bills` to GHCR with the full commit SHA and `provenance: false`.
+Feature pushes and pull requests run validation only.
+
+The deployment job queues behind any active deployment, checks that its
+commit still matches `main`, and checks both SHA tags anonymously before
+logging in with the main-branch OIDC identity. CI uses the built-in token
+for package writes. The deployment job uses repository read access and
+`id-token: write`. Azure permissions come from the existing resource-group
+Contributor role and the static-site account's Storage Blob Data Contributor
+role. [GitHub job concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+[The deployment script](scripts/deploy_azure.py) reads the existing Azure
+endpoints and sends an HTTPS ARM update for each app. It passes each
+percent-encoded, masked `DATABASE_URL` in memory as the ACA
+`database-url` secret, with encryption required and certificate validation
+enabled. The container environment holds a secret reference. Budget
+receives the live Bills HTTPS origin. Each app gets the exact static
+website origin for Flask CORS.
+
+The new revisions use ports 5001 and 5002 and preserve public HTTPS,
+no ingress CORS, Consumption, 0–1 replicas and 0.25 vCPU/0.5 GiB.
+Each image applies its own migrations before starting Gunicorn. Azure SQL
+connection retries during migration startup allow a paused database to
+resume. Platform probes use TCP and the startup window allows up to four
+minutes. During rollout the workflow allows eight minutes for both
+database-backed `/health` checks to pass with the planned SHA and the
+exact CORS origin. This polling is limited to deployment.
+[Container Apps probes](https://learn.microsoft.com/en-us/azure/container-apps/health-probes)
+
+After both backends pass, the workflow uses Entra authentication to upload
+`index.html`, `app.js`, `styles.css`, and a generated `config.js` to
+the literal `$web` container. The config contains only the two HTTPS
+API origins. The script removes stale blobs from the dedicated website
+container, then verifies its file inventory and compares all four assets
+against their anonymously served contents.
+
+### First rollout and evidence
+
+The Azure rollout and its evidence are pending. The placeholder apps
+and the Bills `001` baseline are the starting state.
+
+1. Before the approved merge, get the Bills SQL baseline using the
+   read-only queries below and the protected SQL credentials. If local
+   access needs a temporary firewall rule, use a single-address rule and
+   remove it when the queries finish, following the firewall pattern in
+   [Step 24](#secure-setup-commands).
+2. After review, an authorized merge into `main` triggers Azure CD
+   automatically. Open the run for the resulting main SHA and retain
+   its URL. Inspect the reusable CI jobs and both publish jobs.
+3. If the anonymous pull check fails, check visibility in the settings
+   for both GHCR packages. For a genuine private-package failure, retain
+   the failed run URL and log, change both packages to **Public**, verify
+   the failed run's SHA is still the tip of `main`, and rerun the failed
+   deploy job. GitHub asks for confirmation in each package's settings
+   under **Danger Zone → Change visibility**. If main has advanced, use
+   the current main run. [Budget package](https://github.com/users/Harim2006/packages/container/package/finance-budget) · [Bills package](https://github.com/users/Harim2006/packages/container/package/finance-bills) · [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+4. Retain the successful run URL and the public portions of the OIDC,
+   revision, health and static-site verification steps. Run the
+   readbacks below while the first Bills replica is still warm, and
+   capture the startup log containing `Applying 002_frequency_due_day.sql`
+   and `Migration successful` from that exact revision. If the replica
+   scales to zero, query the same revision in the existing Azure Monitor
+   console logs for the rollout time range.
+5. Repeat the read-only SQL queries. Confirm Bills has `001_initial.sql`
+   and `002_frequency_due_day.sql` with the original `001` timestamp,
+   and that the synthetic bill and its payment have identical values and
+   counts. Confirm Budget still has its own `001_initial.sql` history.
+   Keep the before/after results alongside the Bills startup log.
+6. Open the hosted site in a browser. In DevTools Network, confirm
+   requests to **both** API origins succeed without CORS errors. In
+   Dashboard, verify the hosted UI displays Budget totals and Bills due
+   data. The Budget summary request below exercises Budget-to-Bills
+   HTTP. Retain screenshots and the relevant status codes.
+7. For partial-failure evidence, retain the CI Compose test that stops
+   Bills, gets a JSON 503 from the dependent Budget summary, and
+   confirms Budget health and envelope writes still work. For separate
+   hosted failure evidence, use an explicitly approved fault window:
+   pause Bills, verify the same 503 and independent Budget health, then
+   restore Bills and verify both health endpoints and the summary.
+
+```sql
+-- Bills, before the main push and after the rollout.
+SELECT version, applied_at FROM dbo.schema_migrations ORDER BY version;
+SELECT id, name, amount, frequency, due_day, category, auto_pay,
+       next_due_date, created_at, active
+FROM dbo.bills WHERE id = 1;
+SELECT id, bill_id, due_date, paid_date, amount_paid, status
+FROM dbo.bill_payments WHERE bill_id = 1 ORDER BY id;
+SELECT (SELECT COUNT(*) FROM dbo.bills WHERE id = 1) AS matching_bills,
+       (SELECT COUNT(*) FROM dbo.bill_payments WHERE bill_id = 1) AS matching_payments;
+-- Repeat the migration history SELECT separately in Budget.
+```
+
+```powershell
+$repo = 'Harim2006/finance_tracker'
+gh run list -R $repo --workflow cd.yml --branch main --limit 5
+# Substitute the run ID for the approved main push, then watch it.
+$run = '<run-id>'
+gh run watch $run -R $repo --exit-status
+gh run view $run -R $repo --json url,headSha,conclusion,jobs
+
+$group = 'rg-hssmallela-ieu2024'
+$prefix = 'hssmallela-ieu2024'
+$origin = 'https://hssmallelaieu2024ui.z1.web.core.windows.net'
+$api = @{}
+foreach ($service in @('budget', 'bills')) {
+    $app = "$prefix-$service"
+    az containerapp show -g $group -n $app --query '{image:properties.template.containers[0].image,revision:properties.latestRevisionName,profile:properties.workloadProfileName,scale:properties.template.scale,resources:properties.template.containers[0].resources,probes:properties.template.containers[0].probes,allowInsecure:properties.configuration.ingress.allowInsecure,port:properties.configuration.ingress.targetPort,cors:properties.configuration.ingress.corsPolicy}' -o json
+    $fqdn = az containerapp show -g $group -n $app --query properties.configuration.ingress.fqdn -o tsv
+    $api[$service] = "https://$fqdn"
+    curl.exe --fail-with-body -i -H "Origin: $origin" "$($api[$service])/health"
+    curl.exe --fail-with-body -i -X OPTIONS -H "Origin: $origin" -H 'Access-Control-Request-Method: GET' "$($api[$service])/health"
+    curl.exe --fail-with-body -i -H 'Origin: https://other.example' "$($api[$service])/health"
+}
+# Compare both health versions and image tags with headSha. The last
+# request for each app should omit Access-Control-Allow-Origin.
+$revision = az containerapp show -g $group -n "$prefix-bills" --query properties.latestRevisionName -o tsv
+az containerapp logs show -g $group -n "$prefix-bills" --revision $revision --type console --tail 100 --format text
+curl.exe --fail-with-body -i "$origin/"
+curl.exe --fail-with-body "$origin/config.js"
+curl.exe --fail-with-body -i -H "Origin: $origin" "$($api['budget'])/api/dashboard/summary"
+```
