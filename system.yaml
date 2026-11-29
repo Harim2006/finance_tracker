@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=./system.schema.json
+student: hssmallela.ieu2024
+prefix: hssmallela-ieu2024
+public_url: https://hssmallelaieu2024ui.z1.web.core.windows.net/
+ui:
+  path: ui
+  storage_account: hssmallelaieu2024ui
+  calls: [budget, bills]
+azure:
+  resource_group: rg-hssmallela-ieu2024
+  container_apps_environment: hssmallela-ieu2024-env
+  sql_server: hssmallela-ieu2024-sql
+  registry: ghcr.io/harim2006
+services:
+  budget:
+    description: Envelope budgets, transactions, spending summaries and financial insights.
+    path: services/budget
+    openapi: services/budget/openapi.yaml
+    port_default: 5001
+    health: /health
+    migrations: services/budget/migrations
+    env:
+      PORT: { default: 5001, description: HTTP listening port }
+      UI_ORIGIN: { default: "http://localhost:8080", description: Exact allowed browser origin for CORS }
+      GIT_SHA: { default: dev, description: Version returned by the health endpoint }
+      DATABASE_URL: { secret: true, description: Budget SQL connection URL that takes precedence over the local connection settings }
+      DB_HOST: { default: sqlserver, description: Local SQL Server hostname when DATABASE_URL is unset }
+      DB_PORT: { default: 1433, description: Local SQL Server port }
+      DB_NAME: { default: budget_db, description: Local Budget database }
+      DB_USER: { default: budget_user, description: Local Budget database login }
+      DB_PASSWORD: { secret: true, description: Local Budget login password required when DATABASE_URL is unset }
+      DB_CONNECT_ATTEMPTS: { default: 4, description: Maximum attempts to connect when a SQL error is transient }
+      DB_LOGIN_TIMEOUT: { default: 5, description: SQL login timeout per attempt in seconds }
+      DB_QUERY_TIMEOUT: { default: 10, description: SQL query timeout in seconds }
+      BILLS_URL:
+        default: ""
+        description: Required Bills base URL with no in-process fallback. An empty default in this manifest represents an unset value. Compose supplies http://bills:5002.
+    calls:
+      - service: bills
+        url_env: BILLS_URL
+        endpoints: ["GET /bills", "GET /bills/due"]
+        timeout_s: 5
+        on_failure: >
+          Budget uses a 2-second connect timeout and a 5-second read timeout.
+          If Bills is unreachable, returns an HTTP error or supplies an invalid response,
+          Budget's dashboard summary, insights and analysis questions return JSON HTTP 503 with a retry message.
+          Budget health and envelope operations still use Budget's own database.
+    azure:
+      container_app: hssmallela-ieu2024-budget
+      sql_database: hssmallela-ieu2024-budget-db
+  bills:
+    description: Recurring bills, due dates, payment history and payment projections.
+    path: services/bills
+    openapi: services/bills/openapi.yaml
+    port_default: 5002
+    health: /health
+    migrations: services/bills/migrations
+    env:
+      PORT: { default: 5002, description: HTTP listening port }
+      UI_ORIGIN: { default: "http://localhost:8080", description: Exact allowed browser origin for CORS }
+      GIT_SHA: { default: dev, description: Version returned by the health endpoint }
+      DATABASE_URL: { secret: true, description: Bills SQL connection URL that takes precedence over the local connection settings }
+      DB_HOST: { default: sqlserver, description: Local SQL Server hostname when DATABASE_URL is unset }
+      DB_PORT: { default: 1433, description: Local SQL Server port }
+      DB_NAME: { default: bills_db, description: Local Bills database }
+      DB_USER: { default: bills_user, description: Local Bills database login }
+      DB_PASSWORD: { secret: true, description: Local Bills login password required when DATABASE_URL is unset }
+      DB_CONNECT_ATTEMPTS: { default: 4, description: Maximum attempts to connect when a SQL error is transient }
+      DB_LOGIN_TIMEOUT: { default: 5, description: SQL login timeout per attempt in seconds }
+      DB_QUERY_TIMEOUT: { default: 10, description: SQL query timeout in seconds }
+    calls: []
+    azure:
+      container_app: hssmallela-ieu2024-bills
+      sql_database: hssmallela-ieu2024-bills-db

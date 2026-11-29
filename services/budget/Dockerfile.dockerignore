@@ -1,0 +1,15 @@
+**
+!services/budget/Dockerfile
+!services/budget/requirements.txt
+!services/budget/app.py
+!services/budget/budget_domain.py
+!services/budget/database.py
+!services/budget/llm_analyzer.py
+!services/budget/openapi.yaml
+!services/budget/validation.py
+!services/budget/migrations/*.sql
+!db/start_service.py
+!db/azure_driver.py
+!db/migrate.py
+!db/sql_connection.py
+!db/freetds.conf

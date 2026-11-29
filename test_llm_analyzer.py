@@ -3,12 +3,14 @@ import unittest
 from datetime import date, datetime, timedelta
 
 from llm_analyzer import FinanceLLMAnalyzer
+from services.budget.llm_analyzer import FinanceLLMAnalyzer as BudgetFinanceAnalyzer
 
 
 class TestFinanceLLMAnalyzer(unittest.TestCase):
+    analyzer_class = FinanceLLMAnalyzer
 
     def setUp(self):
-        self.analyzer = FinanceLLMAnalyzer()
+        self.analyzer = self.analyzer_class()
 
         self.context = {
             "envelopes": [
@@ -364,6 +366,10 @@ class TestFinanceLLMAnalyzer(unittest.TestCase):
     def test_empty_financial_context(self):
         insights = self.analyzer.generate_insights({})
         self.assertEqual(insights, [])
+
+
+class TestBudgetServiceFinanceAnalyzer(TestFinanceLLMAnalyzer):
+    analyzer_class = BudgetFinanceAnalyzer
 
 
 if __name__ == "__main__":

@@ -1,0 +1,3 @@
+pymssql==2.4.6
+mssql-python==1.18.0
+python-dotenv==1.2.4

@@ -1,0 +1,14 @@
+**
+!services/bills/Dockerfile
+!services/bills/requirements.txt
+!services/bills/app.py
+!services/bills/bill_domain.py
+!services/bills/database.py
+!services/bills/openapi.yaml
+!services/bills/validation.py
+!services/bills/migrations/*.sql
+!db/start_service.py
+!db/azure_driver.py
+!db/migrate.py
+!db/sql_connection.py
+!db/freetds.conf
