@@ -35,8 +35,8 @@ flowchart LR
 
 Budget uses the Bills response for its dashboard and analyses. Each service
 uses its own database and performs its own health check. Locally, Compose
-serves the same UI through nginx with same-origin proxy routes and hosts both
-databases in one SQL Server container.
+serves the same UI from stock `nginx:alpine` with read-only asset and proxy
+configuration mounts, and hosts both databases in one SQL Server container.
 
 ## Pipeline and deployed resources
 

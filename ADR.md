@@ -148,8 +148,8 @@ Status: Decided
 `bills`, and direct cross-origin API calls require environment-specific CORS
 configuration.
 
-**Decision**: Deliver `ui/` with an Nginx Alpine container. Nginx serves the
-static assets and proxies `/api/budget/*` and `/api/bills/*` to the existing
+**Decision**: Mount the assets and proxy configuration read-only in the
+stock `nginx:alpine` container. Nginx serves the static assets and proxies `/api/budget/*` and `/api/bills/*` to the existing
 Budget and Bills containers. The proxy uses Docker's embedded DNS resolver so
 backend container recreation does not leave stale upstream IP addresses.
 
@@ -169,7 +169,13 @@ had no foreign keys across the seam. Dashboard aggregation now calls
 Bills over HTTP and can reflect a different point in time from Budget.
 Each service protects its own writes with transactions. The deployment
 started with new SQL databases and a synthetic Bills migration fixture.
-An import of Assignment 1 SQLite rows and its sample data remains a gap.
+An explicit local SQLite importer preserves identity values and
+relationships across the two databases. It previews source and ID
+checks without writes, then inserts in parent-first order in one SQL
+transaction. A conflict aborts and an identical repeat skips the rows.
+Assignment 1's original demo seed is available as an opt-in SQLite
+source that uses the same importer. This keeps personal records and
+demo writes out of Azure and out of the default startup.
 
 The backend images use the shared runner before starting Gunicorn when
 `DATABASE_URL` is present. Each uses its own SQL user and migration
@@ -407,7 +413,8 @@ rebuilt Compose stack.
 
 On November 28, 2026, CI gained gates for Ruff, unit and contract tests,
 separate 70% Budget and Bills core-logic coverage, OpenAPI and manifest
-validation, JavaScript syntax, and all four Compose image builds.
+validation, JavaScript syntax, and all Compose builds. The integration
+job exercises the stock Nginx image and the local SQLite importer.
 Statement coverage includes Budget's financial analyzer alongside its
 envelope domain. The same analyzer scenarios exercise the legacy and
 service copies.

@@ -342,13 +342,29 @@ uses vanilla HTML, CSS and JavaScript and calls the Budget Service on port 5001
 and the Bills Service on port 5002 directly from the browser. It does not add
 another application backend or access SQL Server directly.
 
-For local development, start the complete delivery with Docker Compose:
+For local development, install the project dependencies in the local Python
+environment, copy `.env.example` to `.env` on a fresh checkout, and choose
+three independent strong local SQL passwords. Use single quotes around
+literal values in `.env`, especially passwords containing `$` or `#`.
+Existing development databases need their existing passwords.
 
 ```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Fill the three raw password entries in .env before generating the URL fields.
+python -m scripts.configure_compose_urls
 docker compose up -d --build
 ```
 
-Open <http://localhost:8080>. Nginx serves the static files and reverse-proxies
+The helper updates the two encoded fields in the ignored `.env` without
+printing values. Compose uses the raw passwords only for database setup
+and passes each service a separate `DATABASE_URL` with the encoded
+password. Both URLs use `sqlserver:1433`, with `budget_user`/ `budget_db`
+and `bills_user`/ `bills_db` respectively. Re-run the helper if you update
+the raw inputs. A password change on an existing volume also requires
+updating that SQL login. The initializer preserves existing logins.
+
+Open <http://localhost:8080>. The stock `nginx:alpine` image mounts the
+public assets and Nginx configuration read-only. It reverse-proxies
 same-origin `/api/budget/*` and `/api/bills/*` requests to the two backend
 containers. Docker service names are used only inside the Compose network and
 are never exposed to browser JavaScript. No third application backend is
@@ -361,8 +377,8 @@ direct API origins in [`ui/config.js`](ui/config.js):
 python -m http.server 8081 --directory ui
 ```
 
-The Compose image replaces that file with [`ui/config.compose.js`](ui/config.compose.js)
-so the container uses the Nginx proxy paths. For Azure Storage Static Website
+Compose mounts [`ui/config.compose.js`](ui/config.compose.js) as `config.js`
+for the Nginx proxy paths. For Azure Storage Static Website
 deployment, provide the public Budget and Bills API origins in the deployed
 configuration and set each API's `UI_ORIGIN` to the static site's HTTPS origin.
 The APIs restrict CORS responses to that origin when called directly.
@@ -495,8 +511,8 @@ The following decisions follow the existing domain rules.
 All **149 Python tests** passed, including **36 contract tests**. Both
 OpenAPI documents validated with 14 Budget and 10 Bills operations. All
 three JavaScript syntax checks, `docker compose config --quiet`, and
-`git diff --check` passed. Budget, Bills, and the UI rebuilt successfully
-with the existing Compose database running.
+`git diff --check` passed. That historical checkpoint used the earlier local UI image. The current
+Compose setup uses stock Nginx with read-only mounts.
 
 ```bash
 docker compose up -d --no-deps --build --wait --wait-timeout 90 budget bills ui
@@ -1010,8 +1026,9 @@ git diff --check
 
 The Compose check generates disposable local SQL credentials and tests
 with a new project, an empty environment file, and SQL Server storage in
-memory. It validates Compose and builds Budget, Bills, database
-initialization and UI images. After both services are healthy, it creates
+memory. It validates Compose, builds Budget, Bills and the database
+initializer, and exercises the stock Nginx frontend. It verifies API
+proxy recovery after recreating both backends with Nginx left running. After both services are healthy, it creates
 a bill through the UI proxy and verifies that Budget's dashboard reflects
 it via the live Bills HTTP endpoint. It stops Bills and checks that Budget
 returns its documented dependency error, stays healthy and can still
@@ -1377,6 +1394,46 @@ API origins. The script removes stale blobs from the dedicated website
 container, then verifies its file inventory and compares all four assets
 against their anonymously served contents.
 
+### Import Assignment 1 history into local SQL Server
+
+The optional importer uses a read-only SQLite source and the local
+`db-init` container. It targets the initialized persistent SQL Server
+databases in the current Compose project. Take a SQLite snapshot before
+importing if the legacy application is still writing. Keep that snapshot
+and a SQL Server backup. Preview first, then omit `--dry-run` to import.
+
+```powershell
+docker compose up -d --build sqlserver db-init
+$source = (Resolve-Path -LiteralPath 'data/finance.db').Path
+# Wait for the one-off db-init service to exit successfully.
+docker compose wait db-init
+docker compose run --rm --no-deps --volume "${source}:/import/source.sqlite:ro" db-init python db/import_sqlite.py /import/source.sqlite --dry-run
+docker compose run --rm --no-deps --volume "${source}:/import/source.sqlite:ro" db-init python db/import_sqlite.py /import/source.sqlite
+```
+
+The preview checks SQLite integrity, foreign keys, value types and matching
+IDs without writing. Applying inserts parents first, preserves explicit
+identifiers and checks the SQL Server constraints in one transaction
+across the two local databases. Conflicting IDs abort the import. Identical
+rows are skipped on a repeat. SQLite currency converts to SQL Server
+two-decimal precision, and the legacy `YYYY-MM` rollover value maps to the
+first of that month. This operation is for local SQL Server. The public
+Azure rollout and the startup migrations are separate.
+
+Step 31 confirmed the local Assignment 1 SQLite source and verified
+preview, import and repeat against disposable local SQL. The original demo
+seed also yielded an identical repeat. Existing development volumes and
+Azure data were untouched.
+
+To reproduce the Assignment 1 demo seed, run
+`python -m scripts.create_demo_sqlite data/demo.db` in the local Python
+environment, then use `data/demo.db` as the source with the same preview
+and import commands on empty local databases. The seed uses Assignment 1's
+original envelopes, bills, initial unpaid payments and merchant rules.
+Keep the same demo file for repeat imports, which preserve both generated
+timestamps and IDs. The generator leaves existing files unchanged. The regular startup creates schema and logins
+without inserting demo financial data into existing databases.
+
 ### Verified Azure deployment
 
 The [public website](https://hssmallelaieu2024ui.z1.web.core.windows.net/)
@@ -1414,7 +1471,9 @@ and the allowed browser origin. A synthetic bill increased the Budget
 dashboard's Bills total from 45.50 to 58.00. After both Container Apps
 reached zero replicas, Chrome loaded the dashboard in 7.75 seconds and
 both health checks returned 200. A SQL pause/resume was outside the test
-window. In isolated Compose, stopping Bills produced a JSON 503 from the
+window. Step 31 queried Azure management metadata without connecting to
+SQL. Both databases were Online, so a SQL pause/resume capture remains
+pending. In isolated Compose, stopping Bills produced a JSON 503 from the
 dependent dashboard while Budget health returned 200 and envelope
 creation returned 201.
 
@@ -1431,7 +1490,8 @@ Entra identity resolution and Azure role readback verified one
 `bserra@faculty.ie.edu`, scoped to `rg-hssmallela-ieu2024`.
 
 The deployment passed 186 Python tests. Core coverage was 99.00% for
-Budget and 91.78% for Bills. See the [requirements audit](docs/assignment-2-audit.md)
+Budget and 91.78% for Bills. The Step 31 branch passed 189 Python tests
+with the same coverage. See the [requirements audit](docs/assignment-2-audit.md)
 for the evidence file names and submission gaps.
 
 ### First rollout and evidence

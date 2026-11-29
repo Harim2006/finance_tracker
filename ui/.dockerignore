@@ -1,7 +1,0 @@
-**
-!Dockerfile
-!nginx.conf
-!index.html
-!styles.css
-!app.js
-!config.compose.js

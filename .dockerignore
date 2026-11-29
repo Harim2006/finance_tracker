@@ -5,6 +5,7 @@
 !db/azure_driver.py
 !db/init.py
 !db/init.sql
+!db/import_sqlite.py
 !db/freetds.conf
 !db/migrate.py
 !db/sql_connection.py

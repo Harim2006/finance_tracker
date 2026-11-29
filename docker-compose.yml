@@ -43,11 +43,7 @@ services:
     image: finance-budget:dev
     environment:
       PORT: "5001"
-      DB_HOST: sqlserver
-      DB_PORT: "1433"
-      DB_NAME: budget_db
-      DB_USER: budget_user
-      DB_PASSWORD: ${BUDGET_DB_PASSWORD:?Set BUDGET_DB_PASSWORD in .env}
+      DATABASE_URL: mssql://budget_user:${BUDGET_DB_URL_PASSWORD:?Run python -m scripts.configure_compose_urls}@sqlserver:1433/budget_db
       BILLS_URL: http://bills:5002
     ports:
       - "127.0.0.1:${BUDGET_HOST_PORT:-5001}:5001"
@@ -74,11 +70,7 @@ services:
     image: finance-bills:dev
     environment:
       PORT: "5002"
-      DB_HOST: sqlserver
-      DB_PORT: "1433"
-      DB_NAME: bills_db
-      DB_USER: bills_user
-      DB_PASSWORD: ${BILLS_DB_PASSWORD:?Set BILLS_DB_PASSWORD in .env}
+      DATABASE_URL: mssql://bills_user:${BILLS_DB_URL_PASSWORD:?Run python -m scripts.configure_compose_urls}@sqlserver:1433/bills_db
     ports:
       - "127.0.0.1:${BILLS_HOST_PORT:-5002}:5002"
     depends_on:
@@ -98,9 +90,13 @@ services:
       start_period: 20s
 
   ui:
-    build:
-      context: ./ui
-    image: finance-ui:dev
+    image: nginx:alpine
+    volumes:
+      - ./ui/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./ui/index.html:/usr/share/nginx/html/index.html:ro
+      - ./ui/styles.css:/usr/share/nginx/html/styles.css:ro
+      - ./ui/app.js:/usr/share/nginx/html/app.js:ro
+      - ./ui/config.compose.js:/usr/share/nginx/html/config.js:ro
     ports:
       - "127.0.0.1:${UI_HOST_PORT:-8080}:80"
     depends_on:
