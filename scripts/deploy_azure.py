@@ -81,7 +81,7 @@ def require_app_settings(app):
         raise DeploymentError("Existing Container App settings differ from the approved configuration.")
 
 
-def rollout_patch(app, service, sha, suffix, dsn, ui_origin, bills_url):
+def rollout_patch(app, service, sha, dsn, ui_origin, bills_url):
     port = PORTS[service]
     container = app["properties"]["template"]["containers"][0]
     env = [
@@ -102,18 +102,17 @@ def rollout_patch(app, service, sha, suffix, dsn, ui_origin, bills_url):
             "failureThreshold": failures,
         }
         for probe_type, interval, failures in (
-            ("Startup", 5, 48), ("Readiness", 5, 3), ("Liveness", 15, 3)
+            ("Startup", 24, 10), ("Readiness", 5, 3), ("Liveness", 15, 3)
         )
     ]
     return {
         "location": app["location"],
         "properties": {
             "configuration": {
-                "ingress": {"targetPort": port, "transport": "auto"},
+                "ingress": {"targetPort": port},
                 "secrets": [{"name": "database-url", "value": dsn}],
             },
             "template": {
-                "revisionSuffix": suffix,
                 "containers": [{
                     "name": container["name"],
                     "image": image_name(service, sha),
@@ -140,7 +139,13 @@ def arm_request(resource_id, token, patch=None):
         with urlopen(request, timeout=30) as response:
             return json.load(response) if patch is None else None
     except HTTPError as error:
-        raise DeploymentError(f"Container Apps {request.method} returned HTTP {error.code}.") from None
+        try:
+            code = json.loads(error.read(8192))["error"]["code"]
+        except (KeyError, TypeError, ValueError, OSError):
+            code = ""
+        # Only the provider's structured error code is safe to log.
+        detail = f" ({code})" if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}", code) else ""
+        raise DeploymentError(f"Container Apps {request.method} returned HTTP {error.code}{detail}.") from None
     except (URLError, TimeoutError):
         raise DeploymentError(f"Container Apps {request.method} could not reach Azure.") from None
 
@@ -167,7 +172,7 @@ def healthy(url, sha, origin):
     )
 
 
-def verify_apps(apps, urls, token, sha, suffix, origin):
+def verify_apps(apps, urls, token, sha, origin):
     pending = set(PORTS)
     deadline = time.monotonic() + 480
     while pending and time.monotonic() < deadline:
@@ -177,8 +182,9 @@ def verify_apps(apps, urls, token, sha, suffix, origin):
             app = arm_request(apps[service]["id"], token)
             require_app_settings(app)
             props = app["properties"]
-            revision = f"{app['name']}--{suffix}"
-            if props.get("latestRevisionName") != revision:
+            # Express assigns the revision name and can reuse its --latest name.
+            revision = props.get("latestRevisionName")
+            if not revision:
                 continue
             state = arm_request(f"{app['id']}/revisions/{revision}", token)["properties"]
             # Scale-to-zero revisions can omit the app's latestReadyRevisionName.
@@ -186,6 +192,7 @@ def verify_apps(apps, urls, token, sha, suffix, origin):
                 not state["active"]
                 or state["trafficWeight"] != 100
                 or state["provisioningState"] != "Provisioned"
+                or state["template"]["containers"][0]["image"] != image_name(service, sha)
             ):
                 continue
             ingress = props["configuration"]["ingress"]
@@ -239,13 +246,11 @@ def publish_ui(storage, origin, urls, sha):
 def deploy():
     sha = os.environ["GITHUB_SHA"]
     prefix, group, storage = (os.environ[key] for key in ("PREFIX", "RESOURCE_GROUP", "UI_STORAGE"))
-    run_id, run_attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     passwords = {service: os.environ.pop(f"{service.upper()}_DB_PASSWORD") for service in PORTS}
-    if not re.fullmatch(r"[0-9a-f]{40}", sha) or not run_id.isdecimal() or not run_attempt.isdecimal():
-        raise DeploymentError("Invalid GitHub commit or run identifier.")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise DeploymentError("Invalid GitHub commit identifier.")
     if not all((prefix, group, storage, *passwords.values())):
         raise DeploymentError("Missing Azure repository variables or database secrets.")
-    suffix = f"r{run_id}-{run_attempt}"
 
     origin = az("storage", "account", "show", "-g", group, "-n", storage,
                 "--query", "primaryEndpoints.web", output="tsv").rstrip("/")
@@ -272,12 +277,12 @@ def deploy():
         dsn = database_url(prefix, host, service, passwords[service])
         mask(quote(passwords[service], safe=""))
         mask(dsn)
-        patches[service] = rollout_patch(app, service, sha, suffix, dsn, origin, urls["bills"])
+        patches[service] = rollout_patch(app, service, sha, dsn, origin, urls["bills"])
 
     for service, app in apps.items():
-        print(f"Requesting {service} revision {suffix}")
+        print(f"Requesting {service} rollout for {sha}", flush=True)
         arm_request(app["id"], token, patches[service])
-    verify_apps(apps, urls, token, sha, suffix, origin)
+    verify_apps(apps, urls, token, sha, origin)
     publish_ui(storage, origin, urls, sha)
 
 
