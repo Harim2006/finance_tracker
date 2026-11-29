@@ -1,15 +1,25 @@
 """Test the deployment payload and public verification without contacting Azure."""
 
+from io import BytesIO
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.error import HTTPError
 
 from scripts import deploy_azure as cd
 
 
 class AzureDeploymentTests(unittest.TestCase):
+    def test_azure_error_reports_code_without_logging_response_body(self):
+        body = b'{"error":{"code":"ExpressRevisionSuffixNotSupported","message":"synthetic sensitive detail"}}'
+        problem = HTTPError("https://management.azure.com/example", 400, "Bad Request", {}, BytesIO(body))
+        with patch.object(cd, "urlopen", side_effect=problem):
+            with self.assertRaises(cd.DeploymentError) as error:
+                cd.arm_request("/apps/bills", "test-token", {"example": True})
+        self.assertEqual(str(error.exception), "Container Apps PATCH returned HTTP 400 (ExpressRevisionSuffixNotSupported).")
+
     def test_database_urls_encode_passwords_and_keep_databases_separate(self):
         host = "demo-sql.database.windows.net"
         password = "a:@/?#[]%!+ ü"
@@ -32,11 +42,12 @@ class AzureDeploymentTests(unittest.TestCase):
         for service, port in cd.PORTS.items():
             with self.subTest(service=service):
                 result = cd.rollout_patch(
-                    app, service, sha, "r123-1", "synthetic-dsn", cd.WEB_ENDPOINT, "https://bills.example",
+                    app, service, sha, "synthetic-dsn", cd.WEB_ENDPOINT, "https://bills.example",
                 )["properties"]
                 self.assertEqual(result["configuration"]["ingress"]["targetPort"], port)
                 self.assertNotIn("corsPolicy", result["configuration"]["ingress"])
                 self.assertNotIn("scale", result["template"])
+                self.assertNotIn("revisionSuffix", result["template"])
                 self.assertEqual(result["configuration"]["secrets"], [
                     {"name": "database-url", "value": "synthetic-dsn"},
                 ])
@@ -54,6 +65,9 @@ class AzureDeploymentTests(unittest.TestCase):
                 for probe in container["probes"]:
                     self.assertEqual(probe["tcpSocket"], {"port": port})
                     self.assertNotIn("httpGet", probe)
+                    self.assertLessEqual(probe["failureThreshold"], 10)
+                    if probe["type"] == "Startup":
+                        self.assertEqual(probe["periodSeconds"] * probe["failureThreshold"], 240)
 
     def test_health_requires_current_sha_and_exact_cors(self):
         for version, origin, expected in (
@@ -69,7 +83,7 @@ class AzureDeploymentTests(unittest.TestCase):
         apps = {
             service: {
                 "id": f"/apps/{service}", "name": service,
-                "properties": {"latestRevisionName": f"{service}--r123-1"},
+                "properties": {"latestRevisionName": f"{service}--latest"},
             }
             for service in cd.PORTS
         }
@@ -77,7 +91,10 @@ class AzureDeploymentTests(unittest.TestCase):
 
         def arm_read(path, token):
             if "/revisions/" in path:
-                return {"properties": {"active": True, "trafficWeight": 0, "provisioningState": "Provisioned"}}
+                return {"properties": {
+                    "active": True, "trafficWeight": 100, "provisioningState": "Provisioned",
+                    "template": {"containers": [{"image": cd.image_name("bills", "b" * 40)}]},
+                }}
             return apps[path.rsplit("/", 1)[-1]]
 
         with (
@@ -88,7 +105,7 @@ class AzureDeploymentTests(unittest.TestCase):
             patch.object(cd.time, "sleep"),
         ):
             with self.assertRaisesRegex(cd.DeploymentError, "bills, budget"):
-                cd.verify_apps(apps, urls, "test-token", "a" * 40, "r123-1", cd.WEB_ENDPOINT)
+                cd.verify_apps(apps, urls, "test-token", "a" * 40, cd.WEB_ENDPOINT)
 
     def test_static_upload_uses_environments_urls_and_only_public_assets(self):
         published = {"obsolete.css": b"old"}
