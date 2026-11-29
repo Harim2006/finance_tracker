@@ -291,19 +291,32 @@ free database slot still blocks the two-database setup.
 
 ### Steps 23.2 and 24 Azure SQL checkpoint
 
-On November 29, 2026, Azure created the logical server in Austria East
-with a TLS 1.2 minimum. The subscription reported one available free
-database slot. Azure rejected the free Budget database for the requested
-objective or region. The student approved a standard serverless Bills
-database paid from Azure credit alongside a verified free Budget
-database. Provisioning stopped at the logical server because the
-free request failed.
+Azure created the logical server in Austria East with a TLS 1.2 minimum.
+The subscription reported one available free database slot. Azure
+rejected the free Budget database with `ProvisioningDisabled` for the
+requested objective or region. The student also confirmed that the Azure
+portal restricts SQL server creation in the three allowed regions that
+advertised the free option. The student authorized two standard
+serverless databases using Azure for Students credit. This is a
+deviation from the assignment's two-free-database requirement.
 
-The backend startup path now requires encrypted Azure SQL URLs and
-configures FreeTDS to check the CA chain and hostname. Application
-containment and migration results have been verified locally. Azure
-application databases, contained users and live migration evidence
-remain pending.
+Budget and Bills now have independent General Purpose serverless Gen5
+databases on the existing logical server. Each has 0.5–1 vCore, a 2 GiB
+storage maximum, local backup redundancy, and a 60-minute idle pause.
+The subscription spending limit remains on.
+
+The Azure data path uses the Microsoft Python SQL driver with
+certificate validation and disabled connection pooling. The driver
+keeps the existing database URL, cursor and migration contracts.
+Azure reported encrypted sessions, and both contained users were
+denied access to the other database. The temporary developer firewall
+rule was removed.
+
+Both baseline migrations are applied and idempotent on Azure. A
+transactional Bills `002` rehearsal preserved the synthetic bill and its
+payment, and rollback left the database at `001` with both rows intact.
+The pipeline will apply `002` at startup for the required deployment
+evidence. The hosted backend rollout is still pending.
 
 [SQL provisioning checkpoint](README.md#steps-232-and-24-azure-sql-checkpoint-november-29-2026)
 

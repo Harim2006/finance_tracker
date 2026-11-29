@@ -13,6 +13,7 @@ from flask import g
 TRANSIENT_ERROR_CODES = {
     "08S01", "10053", "10054", "10060", "10928", "10929",
     "20002", "20003", "40197", "40501", "40613",
+    "HYT00", "HYT01",
 }
 
 
@@ -95,6 +96,13 @@ def connect_with_retry(config: dict[str, object] | None = None):
     last_error: BaseException | None = None
     for attempt in range(attempts):
         try:
+            if config["server"].endswith(".database.windows.net"):
+                from db.azure_driver import connect_azure
+
+                return connect_azure(
+                    config, login_timeout=login_timeout, timeout=query_timeout,
+                    as_dict=True, autocommit=False,
+                )
             return pymssql.connect(
                 **config,
                 login_timeout=login_timeout,

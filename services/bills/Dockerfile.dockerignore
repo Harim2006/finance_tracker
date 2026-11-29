@@ -8,6 +8,7 @@
 !services/bills/validation.py
 !services/bills/migrations/*.sql
 !db/start_service.py
+!db/azure_driver.py
 !db/migrate.py
 !db/sql_connection.py
 !db/freetds.conf

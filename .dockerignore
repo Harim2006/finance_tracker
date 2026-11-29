@@ -2,6 +2,7 @@
 !db/Dockerfile
 !db/requirements.txt
 !db/azure_init.py
+!db/azure_driver.py
 !db/init.py
 !db/init.sql
 !db/freetds.conf

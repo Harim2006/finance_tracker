@@ -381,12 +381,12 @@ The URL format is:
 mssql://<url-encoded-user>:<url-encoded-password>@<server>.database.windows.net:1433/<database>?encrypt=true&trustservercertificate=false
 ```
 
-The application maps `encrypt=true` to the `pymssql` 2.4.6 driver's
-`encryption="require"` option. Azure SQL URLs require encryption and
-reject certificate bypass. FreeTDS uses the system CA bundle and checks
-the server hostname in the service images. Administrative scripts default
-to the same configuration. On Windows, `FREETDSCONF` can select a
-configuration that names a trusted PEM bundle. Docker Compose still accepts its existing
+Azure SQL URLs require encryption and reject certificate bypass. The Azure
+connection uses Microsoft's `mssql-python` driver with `Encrypt=yes` and
+`TrustServerCertificate=no`. The adapter preserves the dictionary rows and
+errors used by the Flask services. It disables pooling so closed sessions
+can let serverless databases pause. Docker Compose uses `pymssql` and
+continues to accept the existing
 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` variables when
 `DATABASE_URL` is not set.
 
@@ -954,9 +954,11 @@ Static Website endpoint is active and HTML upload is pending.
 The two Container App names in the manifest now match provisioned
 placeholder apps. See [Step 27.1](#step-271-container-app-placeholders-november-28-2026)
 for their runtime configuration.
-The SQL logical server `hssmallela-ieu2024-sql` has since been provisioned.
+The SQL logical server `hssmallela-ieu2024-sql` and both databases have since
+been provisioned. See the [SQL checkpoint](#steps-232-and-24-azure-sql-checkpoint-november-29-2026)
+for the database settings.
 
-| Planned Azure resource | Name |
+| Azure SQL resource | Name |
 |---|---|
 | Budget database | `hssmallela-ieu2024-budget-db` |
 | Bills database | `hssmallela-ieu2024-bills-db` |
@@ -1131,17 +1133,16 @@ workspace and its 0.1 GB/day cap.
 The future main-branch deployment will replace the placeholder images
 with the SHA-tagged backend images, set Budget's ingress target to `5001`
 and Bills' to `5002`, and verify the backend `GET /health` routes with
-their database connections. The two application databases, contained
-users, GitHub password secrets and frontend upload remain pending.
+their database connections. The backend rollout and frontend upload
+remain pending.
 
 ## Steps 23.2 and 24 Azure SQL checkpoint (November 29, 2026)
 
 Azure provisioned `hssmallela-ieu2024-sql.database.windows.net` in Austria
 East in `rg-hssmallela-ieu2024`. The logical server is `Ready` and has a TLS
-1.2 minimum. Only Azure's built-in `master` database exists. No firewall
-rules were added, and the Azure for Students spending limit is `On`.
-The administrator and prospective application credentials are protected
-with Windows DPAPI under `%LOCALAPPDATA%\FinanceTracker\AzureSql`.
+1.2 minimum. The Azure for Students spending limit is `On`. The
+administrator and application credentials are protected with Windows DPAPI
+under `%LOCALAPPDATA%\FinanceTracker\AzureSql`.
 
 Azure reported `FreeLimitQuota` of one with zero slots used, and the
 Austria East capability data listed `GP_S_Gen5_1` as available for standard
@@ -1152,18 +1153,27 @@ East and Denmark East without an advertised free option. Germany West
 Central, Italy North and Switzerland North advertised the free option and
 marked provisioning restricted for this subscription.
 
-The student approved one standard serverless database paid from student
-credit alongside one free database. That would deviate from the
-assignment's two-free-database requirement. Bills creation was held after
-the free Budget request failed. Azure SQL application-user setup, live
-database migration evidence and the two GitHub password secrets are
-pending. A certificate probe with the firewall closed could not verify a
-live authenticated SQL session.
+The student confirmed in the Azure portal that this subscription could
+not create SQL servers in Germany West Central, Italy North, or
+Switzerland North. The student then authorized two standard serverless
+databases against the existing student credit. This deviates from the
+assignment's two-free-database requirement because the required free SKU
+could not be provisioned on this subscription. Professor approval for
+the deviation has not been recorded.
 [Azure SQL capabilities API](https://learn.microsoft.com/en-us/rest/api/sql/capabilities/list-by-location)
 
-These PowerShell commands document the initial server creation and the
-failed free Budget request. They require the selected Azure for Students
-session and the locally protected administrator credential.
+| Verified setting | Budget and Bills |
+|---|---|
+| Database names | `hssmallela-ieu2024-budget-db` and `hssmallela-ieu2024-bills-db` |
+| Logical server and region | `hssmallela-ieu2024-sql`, Austria East |
+| Tier and compute | General Purpose serverless `GP_S_Gen5_1`, 0.5–1 vCore |
+| Data and backup storage | 2 GiB maximum per database, locally redundant backups |
+| Idle auto-pause | 60 minutes, the shortest published for this SKU in Austria East |
+| Billing | Standard serverless, billed to Azure for Students credit |
+
+The following PowerShell shows the initial server creation and approved
+standard database provisioning. The existing deployment can be checked
+with `az sql server show` and `az sql db list`.
 
 ```powershell
 $sub = az account show --query id -o tsv
@@ -1171,8 +1181,6 @@ $group = 'rg-hssmallela-ieu2024'
 $server = 'hssmallela-ieu2024-sql'
 $region = 'austriaeast'
 $arm = "https://management.azure.com/subscriptions/$sub"
-az rest --method get --url "$arm/providers/Microsoft.Sql/locations/$region/usages?api-version=2025-01-01" `
-    --query "value[?name=='FreeLimitQuota'].{limit:properties.limit,used:properties.currentValue}" -o json
 
 # Initial creation. On the existing server, use az sql server show.
 $credentialPath = Join-Path $env:LOCALAPPDATA 'FinanceTracker\AzureSql\hssmallela-ieu2024-sql.clixml'
@@ -1190,13 +1198,96 @@ try {
         -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $payload
 } finally { $payload = $null; $token = $null; $records = $null }
 
-# Azure accepted this request and later reported ProvisioningDisabled.
-az sql db create --name hssmallela-ieu2024-budget-db --server $server --resource-group $group --subscription $sub `
-    --edition GeneralPurpose --family Gen5 --capacity 1 --compute-model Serverless --min-capacity 0.5 `
-    --backup-storage-redundancy Local --use-free-limit true --free-limit-exhaustion-behavior AutoPause --no-wait -o none
+# For initial provisioning of the approved standard databases.
+foreach ($database in @('hssmallela-ieu2024-budget-db', 'hssmallela-ieu2024-bills-db')) {
+    az sql db create --name $database --server $server --resource-group $group --subscription $sub `
+        --edition GeneralPurpose --family Gen5 --capacity 1 --compute-model Serverless --min-capacity 0.5 `
+        --backup-storage-redundancy Local --auto-pause-delay 60 --max-size 2GB --use-free-limit false --no-wait -o none
+    if ($LASTEXITCODE -ne 0) { throw "Database request failed for $database." }
+}
 az sql db list --server $server --resource-group $group --subscription $sub --query '[].{name:name,status:status}' -o table
 az sql server firewall-rule list --server $server --resource-group $group --subscription $sub --query '[].name' -o table
 ```
+
+#### Azure user, TLS and migration evidence
+
+Both application principals authenticated to their own database with
+contained authentication. `budget_user` and `bills_user` each have exactly
+`db_ddladmin`, `db_datareader` and `db_datawriter`. Both attempts to use
+one login against the other database failed with SQL error `18456`.
+Windows' native SQL client connected with certificate validation enabled.
+The Microsoft Python driver also connected with validation enabled and
+both Azure SQL databases reported `encrypt_option = TRUE` for those
+sessions. A disposable Linux backend image connected with each
+application account and verified migration history, dictionary rows,
+and update row counts. FreeTDS returned `20002` on the Azure path, so
+Compose uses it for local SQL Server and Azure uses the Microsoft driver.
+[Microsoft Python SQL driver](https://learn.microsoft.com/en-us/sql/connect/python/mssql-python/installation)
+
+The Azure-services firewall rule uses Azure's special `0.0.0.0` endpoints.
+Live checks used temporary rules scoped to a single developer address.
+Readback after cleanup showed only `AllowAllWindowsAzureIps`. Connections
+were closed after verification.
+[Azure SQL network access controls](https://learn.microsoft.com/en-us/azure/azure-sql/database/network-access-controls-overview)
+
+| Azure database | Durable schema version | Applied at UTC |
+|---|---|---|
+| Budget | `001_initial.sql` | 2026-11-29 18:53:27.351132 |
+| Bills | `001_initial.sql` | 2026-11-29 18:53:28.017109 |
+
+The existing migration runner applied each baseline with the contained
+user. Reruns skipped the applied version and left its timestamp
+unchanged. A deliberately failing Budget DDL migration rolled back and
+left neither the probe table nor a version entry.
+
+Bills `002_frequency_due_day.sql` was executed in a transaction on Azure
+and verified before rollback. The synthetic annual bill and its unpaid
+payment remained identical, with counts of `1 → 1` for each. The bill
+has ID `1`, amount `45.50`, due day `25` and date `2026-12-06`. Azure
+rejected yearly day `365` under `001` with constraint error `547` and
+accepted it under `002`. Rollback kept the durable Bills database at
+`001` and retained the unchanged fixture. The first pipeline-controlled
+backend rollout will apply `002` at startup and record its Azure startup
+log and the fixture's post-deployment values.
+
+#### Secure setup commands
+
+With the existing Azure for Students CLI session selected, install the
+administrative requirements in the local Python environment. Provide
+the `AZURE_*` variables listed in the [Azure SQL compatibility section](#azure-sql-compatibility-and-resilience)
+through the process environment from the protected credential store,
+and invoke `db/azure_init.py`. The administrator URLs connect to each
+database independently. Build URLs using the encoded user and password
+components, and keep the complete values in process memory.
+
+```powershell
+python -m pip install -r db/requirements.txt
+$firewall = @('--server', $server, '--resource-group', $group, '--subscription', $sub)
+az sql server firewall-rule create @firewall --name AllowAllWindowsAzureIps `
+    --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none
+
+# Substitute the current developer address only for a setup session.
+$developerIp = '<developer-public-ipv4>'
+$rule = 'finance-step24-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+try {
+    az sql server firewall-rule create @firewall --name $rule `
+        --start-ip-address $developerIp --end-ip-address $developerIp -o none
+    if ($LASTEXITCODE -ne 0) { throw 'Could not add the temporary rule.' }
+    python db/azure_init.py
+    if ($LASTEXITCODE -ne 0) { throw 'Contained-user setup failed.' }
+} finally {
+    az sql server firewall-rule delete @firewall --name $rule -o none
+}
+az sql server firewall-rule list @firewall --query '[].name' -o table
+```
+
+Set the repository Actions passwords through standard input using the
+same [GitHub CLI procedure as Step 25](#step-25-managed-identity-and-github-oidc-november-28-2026).
+GitHub lists `BUDGET_DB_PASSWORD` and `BILLS_DB_PASSWORD`. The
+administrator credential stays in the local protected store. Future CD
+will percent-encode each password as a URL component, build the
+`DATABASE_URL` in memory, and pass it through a Container Apps secret
+reference.
 
 #### Local migration evidence
 
@@ -1216,37 +1307,28 @@ table and history entry.
 | `bills_db` | `001_initial.sql`, `002_frequency_due_day.sql` |
 
 Rerunning both sets left history versions and timestamps identical. The
-existing Docker volumes were preserved. The Azure database before/after
-evidence, backend deployment run and Azure startup migration log remain
-pending.
+existing Docker volumes were preserved. The pipeline deployment run and
+Azure startup migration log remain pending.
 
-#### Estimated cost for the proposed standard Bills database
+#### Estimated cost for both standard databases
 
-The November 29 Austria East retail rates were USD 0.573934 per billed
-vCore-hour and USD 0.137 per GB-month of General Purpose data storage.
-These examples assume 2 GB storage and billed compute averaging 0.5 to
-1 vCore during awake time, including the idle delay. The provider
-advertised a 60-minute minimum idle delay for this SKU in Austria East.
+The Austria East retail rates were EUR 0.5152 per billed vCore-hour and
+EUR 0.1230 per GB-month of General Purpose data storage. These examples
+assume 2 GB storage per database and billed compute averaging 0.5 to
+1 vCore during each database's awake time, including its idle delay.
 
-| Bills monthly awake time | Estimated USD per month |
+| Monthly awake time per database | Estimated EUR per month, both databases |
 |---|---:|
-| Paused throughout | 0.27 |
-| Low, 4 hours | 1.42–2.57 |
-| Moderate, 30 hours | 8.88–17.49 |
-| High, 120 hours | 34.71–69.15 |
+| Paused throughout | 0.49 |
+| Low, 4 hours | 2.55–4.61 |
+| Moderate, 30 hours | 15.95–31.40 |
+| High, 120 hours | 62.32–124.14 |
 
 Paused compute costs zero. Extra backup storage and unrelated Azure
-usage are excluded. Budget's intended free offer would pause on
-exhaustion for the rest of the month instead of allowing overages.
-Persistent sessions and repeated SQL-backed `/health` requests can keep
-an otherwise idle database awake. Use bounded deployment health checks
-and close connections after each request. The current student credit
-balance is available through the Azure Sponsorships portal.
+usage are excluded. The student reported EUR 90 available before
+provisioning. The spending limit remains enabled, and sufficiently high
+usage can exhaust that credit and interrupt service. Persistent
+connections and repeated SQL-backed `/health` requests can keep an otherwise
+idle database awake. Use bounded deployment health checks and close
+connections after each request.
 [Azure retail prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) · [Serverless billing](https://learn.microsoft.com/en-us/azure/azure-sql/database/serverless-tier-billing) · [Student credit balance](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/azurestudents-subscription-disabled)
-
-After both Azure databases are available, initialize their contained
-users and configure the repository Actions secrets `BUDGET_DB_PASSWORD`
-and `BILLS_DB_PASSWORD`. Future CD should percent-encode the password
-as a URL component, build the `DATABASE_URL` value in memory, and
-pass it through a Container Apps secret reference. Keep the administrator
-credential in the local protected store.

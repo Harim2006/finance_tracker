@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apk add --no-cache ca-certificates libstdc++
+RUN apk add --no-cache ca-certificates libstdc++ libltdl krb5-libs
 
 COPY services/bills/requirements.txt .
 
@@ -16,7 +16,7 @@ RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
 COPY services/bills/app.py services/bills/bill_domain.py services/bills/database.py services/bills/openapi.yaml services/bills/validation.py ./
 COPY services/bills/migrations/ ./migrations/
-COPY db/start_service.py db/migrate.py db/sql_connection.py db/freetds.conf ./db/
+COPY db/start_service.py db/migrate.py db/sql_connection.py db/azure_driver.py db/freetds.conf ./db/
 
 USER appuser
 

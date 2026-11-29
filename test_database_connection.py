@@ -1,8 +1,9 @@
 import importlib.util
 import os
 import pathlib
+import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = pathlib.Path(__file__).parent
@@ -43,6 +44,32 @@ class DatabaseConnectionContractTests(unittest.TestCase):
                 load_database_module(service).parse_database_url(
                     "mssql://user:password@server.database.windows.net/db?encrypt=false"
                 )
+
+    def test_azure_adapter_requires_trust_and_keeps_dictionary_cursor_contract(self):
+        from db.azure_driver import connect_azure
+
+        driver = Mock()
+        raw_cursor = driver.connect.return_value.cursor.return_value
+        raw_cursor.description = [("id",)]
+        raw_cursor.fetchone.return_value = (17,)
+        config = {
+            "server": "server.database.windows.net", "port": 1433,
+            "database": "budget-db", "user": "budget_user", "password": "fixture;}value",
+        }
+        with patch.dict(sys.modules, {"mssql_python": driver}):
+            connection = connect_azure(
+                config, login_timeout=5, timeout=10, as_dict=True, autocommit=False,
+            )
+        statement = driver.connect.call_args.args[0]
+        self.assertIn("Encrypt=yes;TrustServerCertificate=no;", statement)
+        self.assertIn("PWD={fixture;}}value};", statement)
+        driver.pooling.assert_called_once_with(enabled=False)
+        cursor = connection.cursor()
+        cursor.execute("SELECT id FROM dbo.envelopes WHERE id = %s", (17,))
+        raw_cursor.execute.assert_called_once_with(
+            "SELECT id FROM dbo.envelopes WHERE id = ?", 17, use_prepare=True,
+        )
+        self.assertEqual(cursor.fetchone(), {"id": 17})
 
     def test_compose_environment_remains_supported(self):
         module = load_database_module("bills")
